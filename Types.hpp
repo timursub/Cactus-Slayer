@@ -91,6 +91,7 @@ struct GameContext {
     float shieldEndTime = 0.0f;
     GameState state = STATE_PLAYING;
     int consecutiveEmptyMoves = 0;
+    int cellVariants[3][3] = {};
     
     // Streak & Grace
     int streakKills = 0;

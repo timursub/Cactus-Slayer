@@ -56,6 +56,9 @@ void AnimatedSprite::Reset() {
     currentFrame = 0;
     frameDelayCounter = 0;
     isFinished = false;
+    if (animImage.data != nullptr && texture.id > 0) {
+        UpdateTexture(texture, animImage.data);
+    }
 }
 
 void AnimatedSprite::Unload() {

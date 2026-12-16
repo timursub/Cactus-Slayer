@@ -29,7 +29,10 @@ void ResetGame(GameContext& ctx, const PlayerUpgrades& upgrades) {
     ctx.shieldEndTime = 0.0f;
     ctx.state = STATE_PLAYING;
     ctx.consecutiveEmptyMoves = 0;
+
+
     
+
     cactuses.clear();
     mushrooms.clear();
     droppedKnives.clear();
@@ -52,6 +55,13 @@ void ResetGame(GameContext& ctx, const PlayerUpgrades& upgrades) {
     ctx.movesToCactusRespawn = 0;
     ctx.pendingCactusRespawn = false;
     ctx.movesSinceLastCactusKill = 0;
+
+    // Randomly pick cell01.png (0), cell02.png (1), or cell03.png (2) for each of the 9 cells
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            ctx.cellVariants[r][c] = rand() % 3;
+        }
+    }
 
     SpawnCactus(ctx.hero);
 }
@@ -101,6 +111,9 @@ int main()
     int availableKnives = 1;  
     const int MAX_DASH_CHARGES = 3; // Max dash charges
     GameState gameState = STATE_PLAYING;
+    bool isDying = false;
+    float deathScreenTimer = 0.0f;
+    const float deathScreenDelay = 1.0f;
     float shieldEndTime = 0; 
     //chack if we need new cactus
     bool pendingCactusRespawn = false; 
@@ -115,6 +128,7 @@ int main()
 
     int maxGraceCapacity = 1;     // Upgradable in shop (1, 2, 3...)
     int currentGraceCharges = 1;   // Remaining grace steps in current run
+    int cellVariants[3][3] = { {0} };
 
     // Persistent Saved Data
     int totalFlowers = LoadStorageValue(STORAGE_POS_FLOWERS);
@@ -161,6 +175,8 @@ int main()
         shieldEndTime = gameCtx.shieldEndTime;
         gameState = gameCtx.state;
         movesSinceLastCactusKill = gameCtx.movesSinceLastCactusKill;
+        isDying = false;
+        deathScreenTimer = 0.0f;
 
         streakKills = gameCtx.streakKills;
         streakMultiplier = gameCtx.streakMultiplier;
@@ -173,6 +189,12 @@ int main()
         movesToCactusRespawn = gameCtx.movesToCactusRespawn;
         pendingCactusRespawn = gameCtx.pendingCactusRespawn;
         movesSinceLastCactusKill = gameCtx.movesSinceLastCactusKill;
+
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                cellVariants[r][c] = gameCtx.cellVariants[r][c];
+            }
+        }
     };
 
     auto SyncContextFromVars = [&]() {
@@ -197,6 +219,12 @@ int main()
         gameCtx.movesToCactusRespawn = movesToCactusRespawn;
         gameCtx.pendingCactusRespawn = pendingCactusRespawn;
         gameCtx.movesSinceLastCactusKill = movesSinceLastCactusKill;
+
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                gameCtx.cellVariants[r][c] = cellVariants[r][c];
+            }
+        }
     };
 
     // UI Buttons & Layout Rectangles
@@ -228,14 +256,18 @@ int main()
     // Spawn first Cactus
     ResetGame(gameCtx, playerUpgrades);
     SyncVarsFromContext();
+    isDying = false;
+    deathScreenTimer = 0.0f;
+    g_Assets.playerDeath.Reset();
+    g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
     currentVisualPos = Vector2{ hero.x * 100.0f + 80.0f, hero.y * 130.0f + 225.0f };
 
     
     Vector2 rawMouse = { 0 };
     Vector2 mousePoint = { 0 };
 
-    // Lambda to draw base background + active scene overlay layer
-    auto DrawBackgroundWithOverlay = [&](Texture2D overlayTex) {
+    // Lambda to draw base background + optional grid cells + active scene overlay layer
+    auto DrawBackgroundWithOverlay = [&](Texture2D overlayTex, bool drawCells = false) {
         // 1. Base background
         DrawTexturePro(
             g_Assets.bgMain,
@@ -244,7 +276,30 @@ int main()
             Vector2{ 0.0f, 0.0f }, 0.0f, WHITE
         );
 
-        // 2. Scene overlay layer
+        // 2. Cell sprites underneath the scene overlay
+        if (drawCells) {
+            for (int r = 0; r < 3; r++) {
+                for (int c = 0; c < 3; c++) {
+                    Rectangle cellRec = { (float)(c * 100) + 30.0f, (float)(r * 130) + 160.0f, 100.0f, 130.0f };
+                    int variant = cellVariants[r][c];
+                    if (variant < 0 || variant > 2) variant = 0;
+
+                    Texture2D cellTex = g_Assets.cellTextures[variant];
+                    if (cellTex.id > 0) {
+                        DrawTexturePro(
+                            cellTex,
+                            Rectangle{ 0.0f, 0.0f, (float)cellTex.width, (float)cellTex.height },
+                            cellRec,
+                            Vector2{ 0.0f, 0.0f },
+                            0.0f,
+                            WHITE
+                        );
+                    }
+                }
+            }
+        }
+
+        // 3. Scene overlay layer
         if (overlayTex.id > 0) {
             DrawTexturePro(
                 overlayTex,
@@ -276,29 +331,47 @@ int main()
         float slideDy = targetVisualPos.y - currentVisualPos.y;
         float slideDist = std::abs(slideDx) + std::abs(slideDy);
 
-        // 3. Keep movement state active during slide without resetting animStateTimer every frame
-        if (slideDist > 2.0f) {
-            bool isMovingState = (g_Assets.currentHeroState == PLAYER_ANIM_MOVE_RIGHT ||
-                                  g_Assets.currentHeroState == PLAYER_ANIM_MOVE_LEFT  ||
-                                  g_Assets.currentHeroState == PLAYER_ANIM_MOVE_UP    ||
-                                  g_Assets.currentHeroState == PLAYER_ANIM_MOVE_DOWN);
+       // 3. Keep movement state active during slide without interrupting attack, dash, or throw animations
+        bool isSpecialAnimState = (g_Assets.currentHeroState == PLAYER_ANIM_DEAD             ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_FALL             ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_TAKE_DAMAGE      ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_ATTACK_RIGHT     ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_ATTACK_RIGHT     ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_ATTACK_LEFT      ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_ATTACK_UP        ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_ATTACK_DOWN      ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_DASH_RIGHT       ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_DASH_LEFT        ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_DASH_UP          ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_DASH_DOWN        ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_THROW_UP_RIGHT   ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_THROW_UP_LEFT    ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_THROW_DOWN_RIGHT ||
+                                   g_Assets.currentHeroState == PLAYER_ANIM_THROW_DOWN_LEFT);
+        if (!isSpecialAnimState) {
+            if (slideDist > 2.0f) {
+                bool isMovingState = (g_Assets.currentHeroState == PLAYER_ANIM_MOVE_RIGHT ||
+                                      g_Assets.currentHeroState == PLAYER_ANIM_MOVE_LEFT  ||
+                                      g_Assets.currentHeroState == PLAYER_ANIM_MOVE_UP    ||
+                                      g_Assets.currentHeroState == PLAYER_ANIM_MOVE_DOWN);
 
-            if (!isMovingState) {
-                if (std::abs(slideDx) > std::abs(slideDy)) {
-                    if (slideDx > 0) SetPlayerAnimationState(PLAYER_ANIM_MOVE_RIGHT, 0.25f);
-                    else             SetPlayerAnimationState(PLAYER_ANIM_MOVE_LEFT, 0.25f);
-                } else {
-                    if (slideDy > 0) SetPlayerAnimationState(PLAYER_ANIM_MOVE_DOWN, 0.25f);
-                    else             SetPlayerAnimationState(PLAYER_ANIM_MOVE_UP, 0.25f);
+                if (!isMovingState) {
+                    if (std::abs(slideDx) > std::abs(slideDy)) {
+                        if (slideDx > 0) SetPlayerAnimationState(PLAYER_ANIM_MOVE_RIGHT, 0.25f);
+                        else             SetPlayerAnimationState(PLAYER_ANIM_MOVE_LEFT, 0.25f);
+                    } else {
+                        if (slideDy > 0) SetPlayerAnimationState(PLAYER_ANIM_MOVE_DOWN, 0.25f);
+                        else             SetPlayerAnimationState(PLAYER_ANIM_MOVE_UP, 0.25f);
+                    }
                 }
-            }
-        } else {
-            // Once destination tile is reached, return state to idle if still in movement state
-            if (g_Assets.currentHeroState == PLAYER_ANIM_MOVE_RIGHT ||
-                g_Assets.currentHeroState == PLAYER_ANIM_MOVE_LEFT  ||
-                g_Assets.currentHeroState == PLAYER_ANIM_MOVE_UP    ||
-                g_Assets.currentHeroState == PLAYER_ANIM_MOVE_DOWN) {
-                g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
+            } else {
+                // Once destination tile is reached, return state to idle if still in movement state
+                if (g_Assets.currentHeroState == PLAYER_ANIM_MOVE_RIGHT ||
+                    g_Assets.currentHeroState == PLAYER_ANIM_MOVE_LEFT  ||
+                    g_Assets.currentHeroState == PLAYER_ANIM_MOVE_UP    ||
+                    g_Assets.currentHeroState == PLAYER_ANIM_MOVE_DOWN) {
+                    g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
+                }
             }
         }
 
@@ -337,6 +410,10 @@ int main()
                         // Resetting on menu play or game restart
                         ResetGame(gameCtx, playerUpgrades);
                         SyncVarsFromContext();
+                        isDying = false;
+                        deathScreenTimer = 0.0f;
+                        g_Assets.playerDeath.Reset();
+                        g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
                         currentVisualPos = Vector2{ hero.x * 100.0f + 80.0f, hero.y * 130.0f + 225.0f };
                         currentScene = SCENE_GAME;
                     }
@@ -447,6 +524,10 @@ int main()
                     }
                     if (CheckCollisionPointRec(mousePoint, exitBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                         isPaused = false;
+                        isDying = false;
+                        deathScreenTimer = 0.0f;
+                        g_Assets.playerDeath.Reset();
+                        g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
                         currentScene = SCENE_MAIN_MENU;
                     }
                 }
@@ -457,7 +538,10 @@ int main()
                         isPaused = true;
                     }
 
-                    if (gameState == STATE_PLAYING) {   
+                    bool isFalling = (g_Assets.currentHeroState == PLAYER_ANIM_FALL &&
+                                      (g_Assets.animStateTimer > 0.0f || !g_Assets.playerFall.isFinished));
+
+                    if (gameState == STATE_PLAYING && !isDying && !isFalling) {   
                                     // INPUT AND MOVEMENT
                         Position nextHeroPos = hero;
                         bool moved = false;
@@ -469,7 +553,8 @@ int main()
                         if (IsKeyPressed(KEY_D)) {
                             if (canDash && hero.x == 0) {
                                 nextHeroPos.x = 2; moved = true; isDash = true;
-                                SetPlayerAnimationState(PLAYER_ANIM_DASH, 0.35f);
+                                g_Assets.playerDashSide.Reset();
+                                SetPlayerAnimationState(PLAYER_ANIM_DASH_RIGHT, 0.35f);
                             } else if (hero.x < 2) {
                                 nextHeroPos.x++; moved = true;
                                 SetPlayerAnimationState(PLAYER_ANIM_MOVE_RIGHT, 0.25f);
@@ -478,7 +563,8 @@ int main()
                         if (IsKeyPressed(KEY_A)) {
                             if (canDash && hero.x == 2) {
                                 nextHeroPos.x = 0; moved = true; isDash = true;
-                                SetPlayerAnimationState(PLAYER_ANIM_DASH, 0.35f);
+                                g_Assets.playerDashSide.Reset();
+                                SetPlayerAnimationState(PLAYER_ANIM_DASH_LEFT, 0.35f);
                             } else if (hero.x > 0) {
                                 nextHeroPos.x--; moved = true;
                                 SetPlayerAnimationState(PLAYER_ANIM_MOVE_LEFT, 0.25f);
@@ -487,7 +573,8 @@ int main()
                         if (IsKeyPressed(KEY_S)) {
                             if (canDash && hero.y == 0) {
                                 nextHeroPos.y = 2; moved = true; isDash = true;
-                                SetPlayerAnimationState(PLAYER_ANIM_DASH, 0.35f);
+                                g_Assets.playerDashDown.Reset();
+                                SetPlayerAnimationState(PLAYER_ANIM_DASH_DOWN, 0.35f);
                             } else if (hero.y < 2) {
                                 nextHeroPos.y++; moved = true;
                                 SetPlayerAnimationState(PLAYER_ANIM_MOVE_DOWN, 0.25f);
@@ -496,7 +583,8 @@ int main()
                         if (IsKeyPressed(KEY_W)) {
                             if (canDash && hero.y == 2) {
                                 nextHeroPos.y = 0; moved = true; isDash = true;
-                                SetPlayerAnimationState(PLAYER_ANIM_DASH, 0.35f);
+                                g_Assets.playerDashUp.Reset();
+                                SetPlayerAnimationState(PLAYER_ANIM_DASH_UP, 0.35f);
                             } else if (hero.y > 0) {
                                 nextHeroPos.y--; moved = true;
                                 SetPlayerAnimationState(PLAYER_ANIM_MOVE_UP, 0.25f);
@@ -543,7 +631,6 @@ int main()
                                             if (availableKnives > 0) {
                                                 knifeDir = { (dx > 0) ? 1 : -1, (dy > 0) ? 1 : -1 };
                                                 threwKnife = true;
-                                                SetPlayerAnimationState(PLAYER_ANIM_THROW, 0.25f);
                                             }
                                         }
                                         // C. STRAIGHT NON-ADJACENT CLICK (Dash)
@@ -552,7 +639,20 @@ int main()
                                                 nextHeroPos = { c, r };
                                                 moved = true;
                                                 isDash = true;
-                                                SetPlayerAnimationState(PLAYER_ANIM_DASH, 0.35f);
+
+                                                if (dx > 0) {
+                                                    g_Assets.playerDashSide.Reset();
+                                                    SetPlayerAnimationState(PLAYER_ANIM_DASH_RIGHT, 0.35f);
+                                                } else if (dx < 0) {
+                                                    g_Assets.playerDashSide.Reset();
+                                                    SetPlayerAnimationState(PLAYER_ANIM_DASH_LEFT, 0.35f);
+                                                } else if (dy < 0) {
+                                                    g_Assets.playerDashUp.Reset();
+                                                    SetPlayerAnimationState(PLAYER_ANIM_DASH_UP, 0.35f);
+                                                } else if (dy > 0) {
+                                                    g_Assets.playerDashDown.Reset();
+                                                    SetPlayerAnimationState(PLAYER_ANIM_DASH_DOWN, 0.35f);
+                                                }
                                             }
                                         }
                                     }
@@ -576,6 +676,17 @@ int main()
                         //Knife trajectory
                         if (threwKnife) 
                         {
+                            float throwDuration = 0.45f;
+                            if (knifeDir.y < 0) {
+                                g_Assets.playerThrowUp.Reset();
+                                if (knifeDir.x > 0) SetPlayerAnimationState(PLAYER_ANIM_THROW_UP_RIGHT, throwDuration);
+                                else                SetPlayerAnimationState(PLAYER_ANIM_THROW_UP_LEFT, throwDuration);
+                            } else {
+                                g_Assets.playerThrowDown.Reset();
+                                if (knifeDir.x > 0) SetPlayerAnimationState(PLAYER_ANIM_THROW_DOWN_RIGHT, throwDuration);
+                                else                SetPlayerAnimationState(PLAYER_ANIM_THROW_DOWN_LEFT, throwDuration);
+                            }
+
                             availableKnives--;
                             Position currKnifePos = hero;
                             bool hitCactus = false; // Reset per throw
@@ -633,11 +744,14 @@ int main()
                             if (!hitCactus)
                                 {
                                     gameCtx.consecutiveEmptyMoves++;
+
                                     if (gameCtx.consecutiveEmptyMoves >= 3) {
-                                        if (!IsShieldActive(shieldEndTime)) {
-                                            hp--;
-                                        }
-                                        gameCtx.consecutiveEmptyMoves = 0;
+                                    if (!IsShieldActive(shieldEndTime)) {
+                                        hp--;
+                                    }
+                                    g_Assets.playerFall.Reset();
+                                    SetPlayerAnimationState(PLAYER_ANIM_FALL, 0.50f);
+                                    gameCtx.consecutiveEmptyMoves = 0;
                                     }
                                     
                                     // Non-killing move logic
@@ -701,7 +815,7 @@ int main()
 
                             // Right above: else if (!landedOnMushroom)
                             if (landedOnMushroom) {
-                                gameCtx.consecutiveEmptyMoves = 0; // <--- ADD THIS LINE
+                                gameCtx.consecutiveEmptyMoves = 0; 
                             }
 
                             // 5. Evaluate Kill rewards OR Grace penalties
@@ -733,11 +847,13 @@ int main()
                             else if (!landedOnMushroom) {
 
                                 gameCtx.consecutiveEmptyMoves++;
-                            if (gameCtx.consecutiveEmptyMoves >= 3) {
+                                if (gameCtx.consecutiveEmptyMoves >= 3) {
                                     if (!IsShieldActive(shieldEndTime)) {
-                                        hp--; // Inflict 1 damage on 2nd empty move
+                                        hp--;
                                     }
-                                    gameCtx.consecutiveEmptyMoves = 0; // Reset counter after penalty tick
+                                    g_Assets.playerFall.Reset();
+                                    SetPlayerAnimationState(PLAYER_ANIM_FALL, 0.50f);
+                                    gameCtx.consecutiveEmptyMoves = 0;
                                 }
                                 
                                 if (isStreakActive) {
@@ -844,9 +960,13 @@ int main()
                                 }
                             }
 
-                            // 9. Cactus proximity damage check
+                            // 9. Cactus proximity damage check (dash kill keeps dash animation priority)
                             if (IsNearToCactus(hero) && !IsShieldActive(shieldEndTime)) {
                                 hp--;
+                                if (hp > 0 && killedCount == 0) {
+                                    g_Assets.playerTakeDamage.Reset();
+                                    SetPlayerAnimationState(PLAYER_ANIM_TAKE_DAMAGE, 0.30f);
+                                }
                             }
 
                             // 10. Spawn mushroom if eligible
@@ -860,6 +980,8 @@ int main()
                         // IF MOVED
                         else if (moved)
                         {   
+                            bool didAttack = false;
+
                             // Restore dash charge
                             if (dashCharges < MAX_DASH_CHARGES) {
                                 dashCharges++;
@@ -879,11 +1001,31 @@ int main()
 
                             // Right above: else if (!landedOnMushroom)
                             if (hitMushroom) {
-                                gameCtx.consecutiveEmptyMoves = 0; // <--- ADD THIS LINE
+                                gameCtx.consecutiveEmptyMoves = 0; 
                             }
 
                             if (hitCactus)
                             {
+                                didAttack = true;
+
+                                int attackDx = nextHeroPos.x - hero.x;
+                                int attackDy = nextHeroPos.y - hero.y;
+                                float attackDuration = 0.25f;
+
+                                if (attackDx > 0) {
+                                    g_Assets.playerAttackSide.Reset();
+                                    SetPlayerAnimationState(PLAYER_ANIM_ATTACK_RIGHT, attackDuration);
+                                } else if (attackDx < 0) {
+                                    g_Assets.playerAttackSide.Reset();
+                                    SetPlayerAnimationState(PLAYER_ANIM_ATTACK_LEFT, attackDuration);
+                                } else if (attackDy < 0) {
+                                    g_Assets.playerAttackUp.Reset();
+                                    SetPlayerAnimationState(PLAYER_ANIM_ATTACK_UP, attackDuration);
+                                } else if (attackDy > 0) {
+                                    g_Assets.playerAttackDown.Reset();
+                                    SetPlayerAnimationState(PLAYER_ANIM_ATTACK_DOWN, attackDuration);
+                                }
+
                                 gameCtx.consecutiveEmptyMoves = 0;
                                 cactuses.erase(std::remove(cactuses.begin(), cactuses.end(), nextHeroPos), cactuses.end()); 
                                 
@@ -913,16 +1055,18 @@ int main()
                             }
                             else 
                             {
-                                
                                 movesSinceLastCactusKill++;
 
-                                // EMPTY STEP (NO KILL): Increment stall counter and inflict damage on Step 2
-                                gameCtx.consecutiveEmptyMoves++;
-                                if (gameCtx.consecutiveEmptyMoves >= 3) {
-                                    if (!IsShieldActive(shieldEndTime)) {
-                                        hp--; // Inflict 1 damage on 2nd empty move
+                                if (!hitMushroom) {
+                                    gameCtx.consecutiveEmptyMoves++;
+                                    if (gameCtx.consecutiveEmptyMoves >= 3) {
+                                        if (!IsShieldActive(shieldEndTime)) {
+                                            hp--;
+                                        }
+                                        g_Assets.playerFall.Reset();
+                                        SetPlayerAnimationState(PLAYER_ANIM_FALL, 0.50f);
+                                        gameCtx.consecutiveEmptyMoves = 0;
                                     }
-                                    gameCtx.consecutiveEmptyMoves = 0; // Reset counter after penalty tick
                                 }
 
                                 // Apply grace penalty ONLY IF the move did NOT hit a cactus AND did NOT land on a mushroom
@@ -1043,9 +1187,13 @@ int main()
                                 }
                             }
 
-                            // Damage check
+                            // Damage check (attack animation takes priority over take-damage animation)
                             if (IsNearToCactus(hero) && !IsShieldActive(shieldEndTime)) {
                                 hp--;
+                                if (hp > 0 && !didAttack) {
+                                    g_Assets.playerTakeDamage.Reset();
+                                    SetPlayerAnimationState(PLAYER_ANIM_TAKE_DAMAGE, 0.30f);
+                                }
                             }
 
                             // Mushroom spawn attempt
@@ -1111,12 +1259,26 @@ int main()
                         }
 
                             // end the game
-                        if (hp <= 0) 
+                        // Start 2-second death sequence instead of immediate Game Over
+                        if (hp <= 0 && !isDying) 
                         {
-                            gameState = STATE_GAME_OVER;
+                            hp = 0;
+                            isDying = true;
+                            deathScreenTimer = deathScreenDelay;
+                            g_Assets.playerDeath.Reset();
+                            g_Assets.currentHeroState = PLAYER_ANIM_DEAD;
                         }
                     
 
+                    }
+                    // 2-second death delay before showing Game Over screen
+                    if (isDying) {
+                        deathScreenTimer -= dt;
+                        if (deathScreenTimer <= 0.0f) {
+                            deathScreenTimer = 0.0f;
+                            isDying = false;
+                            gameState = STATE_GAME_OVER;
+                        }
                     }
                     else if (gameState == STATE_GAME_OVER) {
                         bool mouseRestartClicked = CheckCollisionPointRec(mousePoint, restartBtn) && 
@@ -1130,9 +1292,17 @@ int main()
                             // Resetting on menu play or game restart
                             ResetGame(gameCtx, playerUpgrades);
                             SyncVarsFromContext();
+                            isDying = false;
+                            deathScreenTimer = 0.0f;
+                            g_Assets.playerDeath.Reset();
+                            g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
                             currentVisualPos = Vector2{ hero.x * 100.0f + 80.0f, hero.y * 130.0f + 225.0f };
                         }
                         else if (mouseExitClicked) {
+                            isDying = false;
+                            deathScreenTimer = 0.0f;
+                            g_Assets.playerDeath.Reset();
+                            g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
                             currentScene = SCENE_MAIN_MENU;
                         }
                     }
@@ -1172,12 +1342,7 @@ int main()
                 DrawCircleLines(slotX, slotY, 9, WHITE);
             }
 
-            // Grid Lines
-            for (int r = 0; r < 3; r++) {
-                for (int c = 0; c < 3; c++) {
-                    DrawRectangleLines((c * 100) + 30, (r * 130) + 160, 100, 130, DARKGRAY);
-                }
-            }
+            
 
             // Cacti Entities
             for (const auto& cactus : cactuses) {
@@ -1197,7 +1362,7 @@ int main()
             // HERO
             Vector2 visualHeroPos = currentVisualPos;
 
-            // Draw Animated Hero
+// Draw Animated Hero
             switch (g_Assets.currentHeroState) {
                 case PLAYER_ANIM_MOVE_RIGHT:
                     g_Assets.playerMoveRight.Draw(visualHeroPos, 72.0f);
@@ -1210,6 +1375,63 @@ int main()
                     break;
                 case PLAYER_ANIM_MOVE_DOWN:
                     g_Assets.playerMoveDown.Draw(visualHeroPos, 72.0f);
+                    break;
+                case PLAYER_ANIM_ATTACK_RIGHT:
+                    g_Assets.playerAttackSide.Draw(visualHeroPos, 72.0f);
+                    break;
+                case PLAYER_ANIM_ATTACK_LEFT:
+                    g_Assets.playerAttackSide.Draw(visualHeroPos, 72.0f, WHITE, true);
+                    break;
+                case PLAYER_ANIM_ATTACK_UP:
+                    g_Assets.playerAttackUp.Draw(visualHeroPos, 72.0f);
+                    break;
+                case PLAYER_ANIM_ATTACK_DOWN:
+                    g_Assets.playerAttackDown.Draw(visualHeroPos, 72.0f);
+                    break;
+                case PLAYER_ANIM_DASH_RIGHT:
+                    g_Assets.playerDashSide.Draw(visualHeroPos, 72.0f);
+                    break;
+                case PLAYER_ANIM_DASH_LEFT:
+                    g_Assets.playerDashSide.Draw(visualHeroPos, 72.0f, WHITE, true);
+                    break;
+                case PLAYER_ANIM_DASH_UP:
+                    g_Assets.playerDashUp.Draw(visualHeroPos, 72.0f);
+                    break;
+                case PLAYER_ANIM_DASH_DOWN:
+                    g_Assets.playerDashDown.Draw(visualHeroPos, 72.0f);
+                    break;
+                case PLAYER_ANIM_THROW_UP_RIGHT:
+                    g_Assets.playerThrowUp.Draw(visualHeroPos, 72.0f);
+                    break;
+                case PLAYER_ANIM_THROW_UP_LEFT:
+                    g_Assets.playerThrowUp.Draw(visualHeroPos, 72.0f, WHITE, true);
+                    break;
+                case PLAYER_ANIM_THROW_DOWN_RIGHT:
+                    g_Assets.playerThrowDown.Draw(visualHeroPos, 72.0f);
+                    break;
+                case PLAYER_ANIM_THROW_DOWN_LEFT:
+                    g_Assets.playerThrowDown.Draw(visualHeroPos, 72.0f, WHITE, true);
+                    break;
+                case PLAYER_ANIM_DEAD:
+                    if (!isDying && gameState == STATE_PLAYING) {
+                        g_Assets.playerIdle.Draw(visualHeroPos, 72.0f);
+                    } else if (!g_Assets.playerDeath.isFinished) {
+                        g_Assets.playerDeath.Draw(visualHeroPos, 72.0f);
+                    } else if (g_Assets.playerDeadTex.id > 0) {
+                        float deadW = 72.0f;
+                        float deadH = deadW * ((float)g_Assets.playerDeadTex.height / (float)g_Assets.playerDeadTex.width);
+                        Rectangle deadSrc = { 0.0f, 0.0f, (float)g_Assets.playerDeadTex.width, (float)g_Assets.playerDeadTex.height };
+                        Rectangle deadDst = { visualHeroPos.x - deadW * 0.5f, visualHeroPos.y - deadH * 0.5f, deadW, deadH };
+                        DrawTexturePro(g_Assets.playerDeadTex, deadSrc, deadDst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+                    } else {
+                        g_Assets.playerDeath.Draw(visualHeroPos, 72.0f);
+                    }
+                    break;
+                case PLAYER_ANIM_FALL:
+                    g_Assets.playerFall.Draw(visualHeroPos, 72.0f);
+                    break;
+                case PLAYER_ANIM_TAKE_DAMAGE:
+                    g_Assets.playerTakeDamage.Draw(visualHeroPos, 72.0f);
                     break;
                 default:
                     g_Assets.playerIdle.Draw(visualHeroPos, 72.0f);
@@ -1406,7 +1628,7 @@ int main()
 
                 case SCENE_GAME: 
                 {
-                    DrawBackgroundWithOverlay(g_Assets.bgOverlayGame);
+                    DrawBackgroundWithOverlay(g_Assets.bgOverlayGame, true);
 
                     DrawGameScene();
 

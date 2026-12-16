@@ -14,6 +14,7 @@ struct GameAssets {
     Texture2D mushHpTexture;
     Texture2D mushShieldTexture;
     Texture2D mushKillTexture;
+    Texture2D cellTextures[3];
 
     //screenOverlays
     Texture2D bgOverlayMenu;
@@ -22,11 +23,22 @@ struct GameAssets {
 
     // Player Animations Map
     AnimatedSprite playerIdle;
+    AnimatedSprite playerDeath;
+    AnimatedSprite playerFall;
+    AnimatedSprite playerTakeDamage;
+    Texture2D playerDeadTex;
     AnimatedSprite playerMoveLeft;
     AnimatedSprite playerMoveRight;
     AnimatedSprite playerMoveUp;
     AnimatedSprite playerMoveDown;
-    AnimatedSprite playerDash;
+    AnimatedSprite playerDashSide;
+    AnimatedSprite playerDashUp;
+    AnimatedSprite playerDashDown;
+    AnimatedSprite playerThrowUp;
+    AnimatedSprite playerThrowDown;
+    AnimatedSprite playerAttackSide;
+    AnimatedSprite playerAttackUp;
+    AnimatedSprite playerAttackDown;
 
     // Animation Timer state
     PlayerAnimState currentHeroState = PLAYER_ANIM_IDLE;
