@@ -40,6 +40,32 @@ struct GameAssets {
     AnimatedSprite playerAttackUp;
     AnimatedSprite playerAttackDown;
 
+// Cactus Textures & Animations
+    Texture2D cactusIdle;                    // Static idle PNG (no knife)
+    Texture2D cactusIdleKnife;               // Static idle PNG fallback if cactus grows on a knife
+    Texture2D cactusIdleTwoKnives;           // Static idle PNG (2 knives on cell)
+
+    // Grow Animations (one-shot GIFs)
+    AnimatedSprite cactusGrow;                 // Empty cell
+    AnimatedSprite cactusGrowOneKnife;         // 1 knife on cell
+    AnimatedSprite cactusGrowTwoKnives;        // 2 knives on cell
+
+    // Normal Deaths (move / dash / mushroom)
+    AnimatedSprite cactusDeath;              // No knife on cell
+    AnimatedSprite cactusDeathKnife;         // Knife already on cell
+
+    // Diagonal Knife Deaths (no prior knife on cell)
+    AnimatedSprite cactusDeadKnifeTopRight;
+    AnimatedSprite cactusDeadKnifeTopLeft;
+    AnimatedSprite cactusDeadKnifeDownLeft;
+    AnimatedSprite cactusDeadKnifeDownRight;
+
+    // Diagonal Knife Deaths (knife ALREADY on cactus cell)
+    AnimatedSprite cactusDeadKnifeTopRightOnKnife;
+    AnimatedSprite cactusDeadKnifeTopLeftOnKnife;
+    AnimatedSprite cactusDeadKnifeDownLeftOnKnife;
+    AnimatedSprite cactusDeadKnifeDownRightOnKnife;
+
     // Animation Timer state
     PlayerAnimState currentHeroState = PLAYER_ANIM_IDLE;
     float animStateTimer = 0.0f;

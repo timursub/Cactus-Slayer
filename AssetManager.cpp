@@ -23,6 +23,8 @@ void LoadAllGameAssets() {
     g_Assets.bgOverlayShop = LoadTexture("Assets/Screens/Game_screen/Upgrades_screen.png");
     g_Assets.bgOverlayGame = LoadTexture("Assets/Screens/Game_screen/Game_UI.png");
 
+            //NINJA ANIMATIONS
+
     // 2. Base Idle GIF
     g_Assets.playerIdle.LoadGif("Assets/Ninja/Ninja.gif", 8);
 
@@ -108,16 +110,66 @@ void LoadAllGameAssets() {
     // 5. Knife Throw GIFs
     if (FileExists("Assets/Ninja/Ninja_knife_top.gif")) {
         g_Assets.playerThrowUp.LoadGif("Assets/Ninja/Ninja_knife_top.gif", 3);
+        g_Assets.playerThrowUp.isOneShot = true;
     } else {
         g_Assets.playerThrowUp = g_Assets.playerIdle;
     }
 
     if (FileExists("Assets/Ninja/Ninja_knife_down.gif")) {
         g_Assets.playerThrowDown.LoadGif("Assets/Ninja/Ninja_knife_down.gif", 3);
+        g_Assets.playerThrowDown.isOneShot = true;
     } else {
         g_Assets.playerThrowDown = g_Assets.playerIdle;
     }
+
+            // CACTUS ANIMATIONS
+
     
+    if (FileExists("Assets/Cactus/Cactus.png")) {
+        g_Assets.cactusIdle = LoadTexture("Assets/Cactus/Cactus.png");
+        SetTextureFilter(g_Assets.cactusIdle, TEXTURE_FILTER_POINT);
+    }
+
+    if (FileExists("Assets/Cactus/Cactus_1Knife.png")) {
+        g_Assets.cactusIdleKnife = LoadTexture("Assets/Cactus/Cactus_1Knife.png");
+        SetTextureFilter(g_Assets.cactusIdleKnife, TEXTURE_FILTER_POINT);
+    }
+
+    if (FileExists("Assets/Cactus/Cactus_2Knifes.png")) {
+        g_Assets.cactusIdleTwoKnives = LoadTexture("Assets/Cactus/Cactus_2Knifes.png");
+        SetTextureFilter(g_Assets.cactusIdleTwoKnives, TEXTURE_FILTER_POINT);
+    }
+
+    auto LoadOneShotOrSkip = [](AnimatedSprite& sprite, const char* path, int delay) {
+        if (FileExists(path)) {
+            sprite.LoadGif(path, delay);
+            sprite.isOneShot = true;
+        } else {
+            TraceLog(LOG_WARNING, "Missing cactus GIF: %s", path);
+            sprite.texture.id = 0;
+            sprite.totalFrames = 0;
+        }
+    };
+
+    // Grow animations
+    LoadOneShotOrSkip(g_Assets.cactusGrow,          "Assets/Cactus/Cactus_grow.gif", 6);
+    LoadOneShotOrSkip(g_Assets.cactusGrowOneKnife,  "Assets/Cactus/Cactus_grow_1knife.gif", 6);
+    LoadOneShotOrSkip(g_Assets.cactusGrowTwoKnives, "Assets/Cactus/Cactus_grow_2Knife.gif", 6);
+    // Normal deaths
+    LoadOneShotOrSkip(g_Assets.cactusDeath,      "Assets/Cactus/Cactus_Death.gif", 5);
+    LoadOneShotOrSkip(g_Assets.cactusDeathKnife, "Assets/Cactus/Cactus_death_1knife.gif", 5);
+
+    // Diagonal knife deaths (standard)
+    LoadOneShotOrSkip(g_Assets.cactusDeadKnifeTopRight,  "Assets/Cactus/Cactus_death_knife_top_right.gif", 5);
+    LoadOneShotOrSkip(g_Assets.cactusDeadKnifeTopLeft,   "Assets/Cactus/Cactus_death_knife_top_ left.gif", 5);
+    LoadOneShotOrSkip(g_Assets.cactusDeadKnifeDownLeft,  "Assets/Cactus/Cactus_death_kife_down.gif", 5);
+    LoadOneShotOrSkip(g_Assets.cactusDeadKnifeDownRight, "Assets/Cactus/Cactus_death_down_right.gif", 5);
+
+    // Diagonal knife deaths (knife already on cactus cell)
+    LoadOneShotOrSkip(g_Assets.cactusDeadKnifeTopRightOnKnife,  "Assets/Cactus/Cactus_death_knife_rightTop_KnifeOnTop.gif", 5);
+    LoadOneShotOrSkip(g_Assets.cactusDeadKnifeTopLeftOnKnife,   "Assets/Cactus/Cactus_death_knife_topLeft_knifeOnTop.gif", 5);
+    LoadOneShotOrSkip(g_Assets.cactusDeadKnifeDownLeftOnKnife,  "Assets/Cactus/Cactus_death_knife_leftDown_ knifeOnTop.gif", 5);
+    LoadOneShotOrSkip(g_Assets.cactusDeadKnifeDownRightOnKnife, "Assets/Cactus/Cactus_Death_knife_rightDown_KnifeOnTop.gif", 5);
     // load font
     if (FileExists("Assets/Fonts/PressStart2P-Regular.ttf")) {
         g_Assets.mainFont = LoadFontEx("Assets/Fonts/PressStart2P-Regular.ttf", 32, NULL, 0);
@@ -135,9 +187,6 @@ void UpdateAssetAnimations(float dt) {
     g_Assets.playerFall.Update();
     g_Assets.playerTakeDamage.Update();
     g_Assets.playerMoveRight.Update();
-    g_Assets.playerMoveLeft.Update();
-    g_Assets.playerMoveUp.Update();
-    g_Assets.playerMoveDown.Update();
     g_Assets.playerDashSide.Update();
     g_Assets.playerDashUp.Update();
     g_Assets.playerDashDown.Update();
@@ -154,6 +203,28 @@ void UpdateAssetAnimations(float dt) {
             g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
         }
     }
+
+    // Advance cactus one-shot GIF frames (idle is static)
+    auto UpdateIfLoaded = [](AnimatedSprite& sprite) {
+        if (sprite.texture.id > 0) sprite.Update();
+    };
+
+    UpdateIfLoaded(g_Assets.cactusDeath);
+    UpdateIfLoaded(g_Assets.cactusDeathKnife);
+
+    UpdateIfLoaded(g_Assets.cactusGrow);
+    UpdateIfLoaded(g_Assets.cactusGrowOneKnife);
+    UpdateIfLoaded(g_Assets.cactusGrowTwoKnives);
+
+    UpdateIfLoaded(g_Assets.cactusDeadKnifeTopRight);
+    UpdateIfLoaded(g_Assets.cactusDeadKnifeTopLeft);
+    UpdateIfLoaded(g_Assets.cactusDeadKnifeDownLeft);
+    UpdateIfLoaded(g_Assets.cactusDeadKnifeDownRight);
+
+    UpdateIfLoaded(g_Assets.cactusDeadKnifeTopRightOnKnife);
+    UpdateIfLoaded(g_Assets.cactusDeadKnifeTopLeftOnKnife);
+    UpdateIfLoaded(g_Assets.cactusDeadKnifeDownLeftOnKnife);
+    UpdateIfLoaded(g_Assets.cactusDeadKnifeDownRightOnKnife);
 }
 
 void SetPlayerAnimationState(PlayerAnimState newState, float duration) {
@@ -216,6 +287,9 @@ void UnloadAllGameAssets() {
     UnloadTexture(g_Assets.bgOverlayShop);
     UnloadTexture(g_Assets.bgOverlayGame);
 
+
+    //UNLOAD NINJA ANIMATIONS
+
     g_Assets.playerIdle.Unload();
     g_Assets.playerDeath.Unload();
     g_Assets.playerFall.Unload();
@@ -232,5 +306,36 @@ void UnloadAllGameAssets() {
     g_Assets.playerAttackSide.Unload();
     g_Assets.playerAttackUp.Unload();
     g_Assets.playerAttackDown.Unload();
+
+
+    
+
+    // UNLOAD CACTUS ASSETS
+    if (g_Assets.cactusIdle.id > 0)      UnloadTexture(g_Assets.cactusIdle);
+    if (g_Assets.cactusIdleKnife.id > 0) UnloadTexture(g_Assets.cactusIdleKnife);
+    if (g_Assets.cactusIdleTwoKnives.id > 0) UnloadTexture(g_Assets.cactusIdleTwoKnives);
+
+    auto SafeUnload = [](AnimatedSprite& sprite) {
+        if (sprite.texture.id > 0) sprite.Unload();
+    };
+
+    SafeUnload(g_Assets.cactusGrow);
+    SafeUnload(g_Assets.cactusGrowOneKnife);
+    SafeUnload(g_Assets.cactusGrowTwoKnives);
+
+    
+
+    SafeUnload(g_Assets.cactusDeath);
+    SafeUnload(g_Assets.cactusDeathKnife);
+
+    SafeUnload(g_Assets.cactusDeadKnifeTopRight);
+    SafeUnload(g_Assets.cactusDeadKnifeTopLeft);
+    SafeUnload(g_Assets.cactusDeadKnifeDownLeft);
+    SafeUnload(g_Assets.cactusDeadKnifeDownRight);
+
+    SafeUnload(g_Assets.cactusDeadKnifeTopRightOnKnife);
+    SafeUnload(g_Assets.cactusDeadKnifeTopLeftOnKnife);
+    SafeUnload(g_Assets.cactusDeadKnifeDownLeftOnKnife);
+    SafeUnload(g_Assets.cactusDeadKnifeDownRightOnKnife);
 
 }
