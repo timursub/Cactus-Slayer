@@ -65,7 +65,7 @@ int GetStandardUpgradeCost(int currentLvl) {
 }
 
 float GetShieldDuration(int lvl) {
-    const float durations[] = { 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f };
+    const float durations[] = { 2.0f, 2.5f, 3.0f, 3.5f, 4.5f, 5.0f };
     return durations[std::min(lvl, 5)];
 }
 

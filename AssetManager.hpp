@@ -2,6 +2,34 @@
 #include "raylib.h"
 #include "Animation.hpp"
 
+struct MushroomVisualSet {
+    // Static idle PNGs
+    Texture2D idle = { 0 };
+    Texture2D idleKnife = { 0 };
+    Texture2D idleTwoKnives = { 0 };
+
+    // Grow one-shot GIFs
+    AnimatedSprite grow;
+    AnimatedSprite growOneKnife;
+    AnimatedSprite growTwoKnives;
+
+    // Normal death / pickup GIFs
+    AnimatedSprite death;
+    AnimatedSprite deathKnife;
+
+    // Diagonal knife deaths (no prior knife on cell)
+    AnimatedSprite deadTopRight;
+    AnimatedSprite deadTopLeft;
+    AnimatedSprite deadDownLeft;
+    AnimatedSprite deadDownRight;
+
+    // Diagonal knife deaths (knife already on cell)
+    AnimatedSprite deadTopRightOnKnife;
+    AnimatedSprite deadTopLeftOnKnife;
+    AnimatedSprite deadDownLeftOnKnife;
+    AnimatedSprite deadDownRightOnKnife;
+};
+
 struct GameAssets {
     // Backgrounds & Screens
     Texture2D bgMain;
@@ -69,7 +97,14 @@ struct GameAssets {
     // Animation Timer state
     PlayerAnimState currentHeroState = PLAYER_ANIM_IDLE;
     float animStateTimer = 0.0f;
+
+//Mashroom Visual Sets
+    MushroomVisualSet mushHp;
+    MushroomVisualSet mushShield;
+    MushroomVisualSet mushKill;
 };
+
+
 
 // Global Asset Instance Accessor
 extern GameAssets g_Assets;

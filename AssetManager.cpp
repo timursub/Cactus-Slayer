@@ -2,6 +2,100 @@
 
 GameAssets g_Assets;
 
+static void LoadMushroomVisualSet(MushroomVisualSet& set, const char* folder, const char* prefix) {
+    auto LoadPngPoint = [](Texture2D& tex, const char* path) {
+        if (FileExists(path)) {
+            tex = LoadTexture(path);
+            SetTextureFilter(tex, TEXTURE_FILTER_POINT);
+        } else {
+            TraceLog(LOG_WARNING, "Missing mushroom PNG: %s", path);
+            tex.id = 0;
+        }
+    };
+
+    auto LoadOneShot = [](AnimatedSprite& sprite, const char* path, int delay) {
+        if (FileExists(path)) {
+            sprite.LoadGif(path, delay);
+            sprite.isOneShot = true;
+        } else {
+            TraceLog(LOG_WARNING, "Missing mushroom GIF: %s", path);
+            sprite.texture.id = 0;
+            sprite.totalFrames = 0;
+        }
+    };
+
+    LoadPngPoint(set.idle,          TextFormat("%s/%s_idle.png", folder, prefix));
+    LoadPngPoint(set.idleKnife,     TextFormat("%s/%s_1knife.png", folder, prefix));
+    LoadPngPoint(set.idleTwoKnives, TextFormat("%s/%s_2knives.png", folder, prefix));
+
+    LoadOneShot(set.grow,          TextFormat("%s/%s_grow.gif", folder, prefix), 6);
+    LoadOneShot(set.growOneKnife,  TextFormat("%s/%s_grow_1knife.gif", folder, prefix), 6);
+    LoadOneShot(set.growTwoKnives, TextFormat("%s/%s_grow_2knives.gif", folder, prefix), 6);
+
+    LoadOneShot(set.death,      TextFormat("%s/%s_death.gif", folder, prefix), 5);
+    LoadOneShot(set.deathKnife, TextFormat("%s/%s_death_1knife.gif", folder, prefix), 5);
+
+    LoadOneShot(set.deadTopRight,  TextFormat("%s/%s_death_top_right.gif", folder, prefix), 5);
+    LoadOneShot(set.deadTopLeft,   TextFormat("%s/%s_death_top_left.gif", folder, prefix), 5);
+    LoadOneShot(set.deadDownLeft,  TextFormat("%s/%s_death_down_left.gif", folder, prefix), 5);
+    LoadOneShot(set.deadDownRight, TextFormat("%s/%s_death_down_right.gif", folder, prefix), 5);
+
+    LoadOneShot(set.deadTopRightOnKnife,  TextFormat("%s/%s_death_top_right_on_knife.gif", folder, prefix), 5);
+    LoadOneShot(set.deadTopLeftOnKnife,   TextFormat("%s/%s_death_top_left_on_knife.gif", folder, prefix), 5);
+    LoadOneShot(set.deadDownLeftOnKnife,  TextFormat("%s/%s_death_down_left_on_knife.gif", folder, prefix), 5);
+    LoadOneShot(set.deadDownRightOnKnife, TextFormat("%s/%s_death_down_right_on_knife.gif", folder, prefix), 5);
+}
+
+static void UpdateMushroomVisualSet(MushroomVisualSet& set) {
+    auto UpdateIfLoaded = [](AnimatedSprite& sprite) {
+        if (sprite.texture.id > 0) sprite.Update();
+    };
+
+    UpdateIfLoaded(set.grow);
+    UpdateIfLoaded(set.growOneKnife);
+    UpdateIfLoaded(set.growTwoKnives);
+
+    UpdateIfLoaded(set.death);
+    UpdateIfLoaded(set.deathKnife);
+
+    UpdateIfLoaded(set.deadTopRight);
+    UpdateIfLoaded(set.deadTopLeft);
+    UpdateIfLoaded(set.deadDownLeft);
+    UpdateIfLoaded(set.deadDownRight);
+
+    UpdateIfLoaded(set.deadTopRightOnKnife);
+    UpdateIfLoaded(set.deadTopLeftOnKnife);
+    UpdateIfLoaded(set.deadDownLeftOnKnife);
+    UpdateIfLoaded(set.deadDownRightOnKnife);
+}
+
+static void UnloadMushroomVisualSet(MushroomVisualSet& set) {
+    if (set.idle.id > 0)          UnloadTexture(set.idle);
+    if (set.idleKnife.id > 0)     UnloadTexture(set.idleKnife);
+    if (set.idleTwoKnives.id > 0) UnloadTexture(set.idleTwoKnives);
+
+    auto SafeUnload = [](AnimatedSprite& sprite) {
+        if (sprite.texture.id > 0) sprite.Unload();
+    };
+
+    SafeUnload(set.grow);
+    SafeUnload(set.growOneKnife);
+    SafeUnload(set.growTwoKnives);
+
+    SafeUnload(set.death);
+    SafeUnload(set.deathKnife);
+
+    SafeUnload(set.deadTopRight);
+    SafeUnload(set.deadTopLeft);
+    SafeUnload(set.deadDownLeft);
+    SafeUnload(set.deadDownRight);
+
+    SafeUnload(set.deadTopRightOnKnife);
+    SafeUnload(set.deadTopLeftOnKnife);
+    SafeUnload(set.deadDownLeftOnKnife);
+    SafeUnload(set.deadDownRightOnKnife);
+}
+
 void LoadAllGameAssets() {
     // 1. Background
     g_Assets.bgMain = LoadTexture("Assets/Screens/Base_Background.png");
@@ -178,6 +272,14 @@ void LoadAllGameAssets() {
         // Fallback to Raylib default font if file is missing
         g_Assets.mainFont = GetFontDefault();
     }
+
+
+    //MASHROOM
+
+
+    LoadMushroomVisualSet(g_Assets.mushHp,     "Assets/Mush/HP",     "MushHp");
+    LoadMushroomVisualSet(g_Assets.mushShield, "Assets/Mush/Shield", "MushShield");
+    LoadMushroomVisualSet(g_Assets.mushKill,   "Assets/Mush/Kill",   "MushKill");
 }
 
 void UpdateAssetAnimations(float dt) {
@@ -225,6 +327,10 @@ void UpdateAssetAnimations(float dt) {
     UpdateIfLoaded(g_Assets.cactusDeadKnifeTopLeftOnKnife);
     UpdateIfLoaded(g_Assets.cactusDeadKnifeDownLeftOnKnife);
     UpdateIfLoaded(g_Assets.cactusDeadKnifeDownRightOnKnife);
+
+    UpdateMushroomVisualSet(g_Assets.mushHp);
+    UpdateMushroomVisualSet(g_Assets.mushShield);
+    UpdateMushroomVisualSet(g_Assets.mushKill);
 }
 
 void SetPlayerAnimationState(PlayerAnimState newState, float duration) {
@@ -337,5 +443,9 @@ void UnloadAllGameAssets() {
     SafeUnload(g_Assets.cactusDeadKnifeTopLeftOnKnife);
     SafeUnload(g_Assets.cactusDeadKnifeDownLeftOnKnife);
     SafeUnload(g_Assets.cactusDeadKnifeDownRightOnKnife);
+
+    UnloadMushroomVisualSet(g_Assets.mushHp);
+    UnloadMushroomVisualSet(g_Assets.mushShield);
+    UnloadMushroomVisualSet(g_Assets.mushKill);
 
 }

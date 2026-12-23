@@ -26,10 +26,33 @@ static std::vector<DyingCactus> dyingCactuses;
 
 struct GrowingCactus {
     Position pos;
-    float timer; // matches how long the one-shot grow GIF stays visible
+    float timer;
+    int currentFrame;
+    int frameDelayCounter;
+    int knifeCount;
 };
 
 static std::vector<GrowingCactus> growingCactuses;
+
+struct GrowingMushroom {
+    Position pos;
+    MushroomType type;
+    float timer;
+};
+
+static std::vector<GrowingMushroom> growingMushrooms;
+
+struct DyingMushroom {
+    Position pos;
+    MushroomType type;
+    CactusAnimState state;
+    bool hasKnife;
+    int knifeCount;
+    float timer;
+    float startDelay;
+};
+
+static std::vector<DyingMushroom> dyingMushrooms;
 
 
 
@@ -55,6 +78,8 @@ void ResetGame(GameContext& ctx, const PlayerUpgrades& upgrades) {
     dyingCactuses.clear();
     growingCactuses.clear();
     mushrooms.clear();
+    growingMushrooms.clear();
+    dyingMushrooms.clear();
     droppedKnives.clear();
 
     ctx.dashCharges = 3;
@@ -68,6 +93,8 @@ void ResetGame(GameContext& ctx, const PlayerUpgrades& upgrades) {
     ctx.streakTimeRemaining = 0.0f;
     ctx.maxGraceCapacity = 1;
     ctx.currentGraceCharges = ctx.maxGraceCapacity;
+
+    
 
     // Reset Wave Trackers
     ctx.totalCactiKilled = 0;
@@ -85,7 +112,14 @@ void ResetGame(GameContext& ctx, const PlayerUpgrades& upgrades) {
 
     SpawnCactus(ctx.hero);
     if (!cactuses.empty()) {
-        growingCactuses.push_back({ cactuses.back(), 0.6f });
+        Position firstCactus = cactuses.back();
+        int knivesOnCell = 0;
+        for (const auto& k : droppedKnives) {
+            if (k.pos.x == firstCactus.x && k.pos.y == firstCactus.y) {
+                knivesOnCell++;
+            }
+        }
+        growingCactuses.push_back({ firstCactus, 0.6f, 0, 0, knivesOnCell });
     }
 }
 
@@ -299,18 +333,70 @@ int main()
         SpawnCactus(avoidHero);
         if (cactuses.size() > before) {
             Position spawned = cactuses.back();
-
-            // Pick the matching grow GIF based on knives already on that cell
             int knivesOnCell = CountDroppedKnivesAt(spawned);
-            if (knivesOnCell >= 2 && g_Assets.cactusGrowTwoKnives.texture.id > 0) {
-                g_Assets.cactusGrowTwoKnives.Reset();
-            } else if (knivesOnCell == 1 && g_Assets.cactusGrowOneKnife.texture.id > 0) {
-                g_Assets.cactusGrowOneKnife.Reset();
-            } else if (g_Assets.cactusGrow.texture.id > 0) {
-                g_Assets.cactusGrow.Reset();
+            growingCactuses.push_back({ spawned, 0.45f, 0, 0, knivesOnCell });
+        }
+    };
+
+    auto GetMushroomVisualSet = [&](MushroomType type) -> MushroomVisualSet& {
+        if (type == MSH_HP) return g_Assets.mushHp;
+        if (type == MSH_SHIELD) return g_Assets.mushShield;
+        return g_Assets.mushKill;
+    };
+
+    auto ResetDyingMushroomSprite = [&](MushroomType type, CactusAnimState state, bool hadKnife) {
+        MushroomVisualSet& set = GetMushroomVisualSet(type);
+        switch (state) {
+            case CACTUS_DEAD_NORMAL:
+                if (hadKnife && set.deathKnife.texture.id > 0) set.deathKnife.Reset();
+                else if (set.death.texture.id > 0) set.death.Reset();
+                break;
+            case CACTUS_DEAD_KNIFE_TOP_RIGHT:
+                if (hadKnife && set.deadTopRightOnKnife.texture.id > 0) set.deadTopRightOnKnife.Reset();
+                else if (set.deadTopRight.texture.id > 0) set.deadTopRight.Reset();
+                break;
+            case CACTUS_DEAD_KNIFE_TOP_LEFT:
+                if (hadKnife && set.deadTopLeftOnKnife.texture.id > 0) set.deadTopLeftOnKnife.Reset();
+                else if (set.deadTopLeft.texture.id > 0) set.deadTopLeft.Reset();
+                break;
+            case CACTUS_DEAD_KNIFE_DOWN_LEFT:
+                if (hadKnife && set.deadDownLeftOnKnife.texture.id > 0) set.deadDownLeftOnKnife.Reset();
+                else if (set.deadDownLeft.texture.id > 0) set.deadDownLeft.Reset();
+                break;
+            case CACTUS_DEAD_KNIFE_DOWN_RIGHT:
+                if (hadKnife && set.deadDownRightOnKnife.texture.id > 0) set.deadDownRightOnKnife.Reset();
+                else if (set.deadDownRight.texture.id > 0) set.deadDownRight.Reset();
+                break;
+            default:
+                break;
+        }
+    };
+
+    auto SpawnDyingMushroom = [&](Position pos, MushroomType type, CactusAnimState state, bool hadKnife, float delay = 0.0f, int knifeCount = -1) {
+        if (delay <= 0.0f) {
+            ResetDyingMushroomSprite(type, state, hadKnife);
+        }
+        int resolvedKnives = (knifeCount >= 0) ? knifeCount : (hadKnife ? 1 : 0);
+        dyingMushrooms.push_back({ pos, type, state, hadKnife, resolvedKnives, 0.35f, delay });
+    };
+
+    auto SpawnMushroomWithGrow = [&](Position avoidHero) {
+        size_t before = mushrooms.size();
+        SpawnMushroom(avoidHero);
+        if (mushrooms.size() > before) {
+            const auto& spawned = mushrooms.back();
+            MushroomVisualSet& set = GetMushroomVisualSet(spawned.type);
+            int knivesOnCell = CountDroppedKnivesAt(spawned.pos);
+
+            if (knivesOnCell >= 2 && set.growTwoKnives.texture.id > 0) {
+                set.growTwoKnives.Reset();
+            } else if (knivesOnCell == 1 && set.growOneKnife.texture.id > 0) {
+                set.growOneKnife.Reset();
+            } else if (set.grow.texture.id > 0) {
+                set.grow.Reset();
             }
 
-            growingCactuses.push_back({ spawned, 0.45f }); // tune to your GIF length
+            growingMushrooms.push_back({ spawned.pos, spawned.type, 0.45f });
         }
     };
 
@@ -428,6 +514,24 @@ int main()
 
         for (auto it = growingCactuses.begin(); it != growingCactuses.end(); ) {
             it->timer -= dt;
+
+            AnimatedSprite* sprite = &g_Assets.cactusGrow;
+            if (it->knifeCount >= 2 && g_Assets.cactusGrowTwoKnives.texture.id > 0) {
+                sprite = &g_Assets.cactusGrowTwoKnives;
+            } else if (it->knifeCount == 1 && g_Assets.cactusGrowOneKnife.texture.id > 0) {
+                sprite = &g_Assets.cactusGrowOneKnife;
+            }
+
+            if (sprite->totalFrames > 1 && sprite->frameDelay > 0) {
+                it->frameDelayCounter++;
+                if (it->frameDelayCounter >= sprite->frameDelay) {
+                    it->frameDelayCounter = 0;
+                    if (it->currentFrame + 1 < sprite->totalFrames) {
+                        it->currentFrame++;
+                    }
+                }
+            }
+
             if (it->timer <= 0.0f) {
                 it = growingCactuses.erase(it);
             } else {
@@ -435,10 +539,29 @@ int main()
             }
         }
 
-        for (auto it = growingCactuses.begin(); it != growingCactuses.end(); ) {
+        for (auto it = growingMushrooms.begin(); it != growingMushrooms.end(); ) {
             it->timer -= dt;
             if (it->timer <= 0.0f) {
-                it = growingCactuses.erase(it);
+                it = growingMushrooms.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        for (auto it = dyingMushrooms.begin(); it != dyingMushrooms.end(); ) {
+            if (it->startDelay > 0.0f) {
+                it->startDelay -= dt;
+                if (it->startDelay <= 0.0f) {
+                    it->startDelay = 0.0f;
+                    ResetDyingMushroomSprite(it->type, it->state, it->hasKnife);
+                }
+                ++it;
+                continue;
+            }
+
+            it->timer -= dt;
+            if (it->timer <= 0.0f) {
+                it = dyingMushrooms.erase(it);
             } else {
                 ++it;
             }
@@ -838,7 +961,7 @@ int main()
                                     else if (knifeDir.x < 0 && knifeDir.y > 0) deathState = CACTUS_DEAD_KNIFE_TOP_RIGHT;   // Threw Down-Left -> hit from Top-Left/Right side of GIF
                                     else                                       deathState = CACTUS_DEAD_KNIFE_TOP_LEFT;    // Threw Down-Right                              deathState = CACTUS_DEAD_KNIFE_DOWN_RIGHT;                                     deathState = CACTUS_DEAD_KNIFE_DOWN_RIGHT;
 
-SpawnDyingCactus(currKnifePos, deathState, hadKnife, 2.0f / 60.0f, CountDroppedKnivesAt(currKnifePos));
+                                    SpawnDyingCactus(currKnifePos, deathState, hadKnife, 2.0f / 60.0f, CountDroppedKnivesAt(currKnifePos));
                                     cactuses.erase(std::remove(cactuses.begin(), cactuses.end(), currKnifePos), cactuses.end());
 
                                     
@@ -873,6 +996,37 @@ SpawnDyingCactus(currKnifePos, deathState, hadKnife, 2.0f / 60.0f, CountDroppedK
                                     hitCactus = true;
                                     break;
                                 }
+
+                                // Check if knife hits a mushroom (plays knife-hit anim, does NOT kill it)
+                                bool hitMushroom = false;
+                                MushroomType hitMushType = MSH_HP;
+                                for (const auto& m : mushrooms) {
+                                    if (m.pos == currKnifePos) {
+                                        hitMushroom = true;
+                                        hitMushType = m.type;
+                                        break;
+                                    }
+                                }
+
+                                if (hitMushroom) {
+                                    bool hadKnife = HasDroppedKnifeAt(currKnifePos);
+                                    int knivesOnCell = CountDroppedKnivesAt(currKnifePos);
+
+                                    CactusAnimState hitState = CACTUS_DEAD_KNIFE_DOWN_LEFT;
+                                    if (knifeDir.x > 0 && knifeDir.y < 0)      hitState = CACTUS_DEAD_KNIFE_DOWN_LEFT;
+                                    else if (knifeDir.x < 0 && knifeDir.y < 0) hitState = CACTUS_DEAD_KNIFE_DOWN_RIGHT;
+                                    else if (knifeDir.x < 0 && knifeDir.y > 0) hitState = CACTUS_DEAD_KNIFE_TOP_RIGHT;
+                                    else                                       hitState = CACTUS_DEAD_KNIFE_TOP_LEFT;
+
+                                    SpawnDyingMushroom(currKnifePos, hitMushType, hitState, hadKnife, 2.0f / 60.0f, knivesOnCell);
+                                    droppedKnives.push_back({ currKnifePos });
+
+                                    // Optional: if you want throwing at a mushroom to count as a hit instead of a miss:
+                                    // hitCactus = true;
+                                    break;
+                                }
+
+                                
                                 
                             }
                             if (!hitCactus)
@@ -1110,7 +1264,7 @@ SpawnDyingCactus(currKnifePos, deathState, hadKnife, 2.0f / 60.0f, CountDroppedK
                             if (score >= 15000 && mushrooms.empty()) {
                                 int chance = GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl);
                                 if ((rand() % 100) < chance) {
-                                    SpawnMushroom(hero);
+                                    SpawnMushroomWithGrow(hero);
                                 }
                             }
                         }
@@ -1341,7 +1495,7 @@ SpawnDyingCactus(currKnifePos, deathState, hadKnife, 2.0f / 60.0f, CountDroppedK
                             if (canSpawnMushroom && score >= 15000 && mushrooms.empty()) {
                                 int chance = GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl);
                                 if ((rand() % 100) < chance) {
-                                    SpawnMushroom(hero);
+                                    SpawnMushroomWithGrow(hero);
                                 }
                             }
                         }
@@ -1521,15 +1675,34 @@ SpawnDyingCactus(currKnifePos, deathState, hadKnife, 2.0f / 60.0f, CountDroppedK
                     }
                 }
 
-                if (isGrowing) {
+                const GrowingCactus* activeGrow = nullptr;
+                for (const auto& gc : growingCactuses) {
+                    if (gc.pos.x == cactus.x && gc.pos.y == cactus.y) {
+                        activeGrow = &gc;
+                        break;
+                    }
+                }
+
+                if (activeGrow != nullptr) {
+                    AnimatedSprite* sprite = &g_Assets.cactusGrow;
                     if (knifeCount >= 2 && g_Assets.cactusGrowTwoKnives.texture.id > 0) {
-                        g_Assets.cactusGrowTwoKnives.Draw(visualCactusPos, 72.0f);
-                        continue;
+                        sprite = &g_Assets.cactusGrowTwoKnives;
                     } else if (knifeCount == 1 && g_Assets.cactusGrowOneKnife.texture.id > 0) {
-                        g_Assets.cactusGrowOneKnife.Draw(visualCactusPos, 72.0f);
-                        continue;
-                    } else if (g_Assets.cactusGrow.texture.id > 0) {
-                        g_Assets.cactusGrow.Draw(visualCactusPos, 72.0f);
+                        sprite = &g_Assets.cactusGrowOneKnife;
+                    }
+
+                    if (sprite->texture.id > 0 && sprite->animImage.data != nullptr && sprite->totalFrames > 0) {
+                        static AnimatedSprite* lastUploadedSprite = nullptr;
+                        static int lastUploadedFrame = -1;
+
+                        int frame = std::clamp(activeGrow->currentFrame, 0, sprite->totalFrames - 1);
+                        if (lastUploadedSprite != sprite || lastUploadedFrame != frame) {
+                            unsigned int offset = (unsigned int)(sprite->animImage.width * sprite->animImage.height * 4 * frame);
+                            UpdateTexture(sprite->texture, ((unsigned char*)sprite->animImage.data) + offset);
+                            lastUploadedSprite = sprite;
+                            lastUploadedFrame = frame;
+                        }
+                        sprite->Draw(visualCactusPos, 72.0f);
                         continue;
                     }
                 }
@@ -1605,6 +1778,15 @@ SpawnDyingCactus(currKnifePos, deathState, hadKnife, 2.0f / 60.0f, CountDroppedK
 
             // Dropped Knives Entities
             for (const auto& k : droppedKnives) {
+                bool onMushroom = false;
+                for (const auto& m : mushrooms) {
+                    if (m.pos.x == k.pos.x && m.pos.y == k.pos.y) {
+                        onMushroom = true;
+                        break;
+                    }
+                }
+                if (onMushroom) continue;
+
                 int kX = k.pos.x * 100 + 72;
                 int kY = k.pos.y * 130 + 215;
                 DrawRectangle(kX, kY, 16, 20, BROWN);
@@ -1697,14 +1879,102 @@ SpawnDyingCactus(currKnifePos, deathState, hadKnife, 2.0f / 60.0f, CountDroppedK
 
             // Mushroom Entities
             for (const auto& m : mushrooms) {
-                int mPixelX = m.pos.x * 100 + 80;
-                int mPixelY = m.pos.y * 130 + 225;
-                Color mColor = PURPLE;
-                if (m.type == MSH_HP) mColor = RED;
-                else if (m.type == MSH_SHIELD) mColor = SKYBLUE;
-                else if (m.type == MSH_KILL_CACTUS) mColor = ORANGE;
+                Vector2 visualMushPos = {
+                    m.pos.x * 100.0f + 80.0f,
+                    m.pos.y * 130.0f + 225.0f
+                };
+                MushroomVisualSet& set = GetMushroomVisualSet(m.type);
+                const int knifeCount = CountDroppedKnivesAt(m.pos);
 
-                DrawCircle(mPixelX, mPixelY, 14, mColor);
+                bool isGrowing = false;
+                for (const auto& gm : growingMushrooms) {
+                    if (gm.pos.x == m.pos.x && gm.pos.y == m.pos.y) {
+                        isGrowing = true;
+                        break;
+                    }
+                }
+
+                if (isGrowing) {
+                    if (knifeCount >= 2 && set.growTwoKnives.texture.id > 0) {
+                        set.growTwoKnives.Draw(visualMushPos, 72.0f);
+                        continue;
+                    } else if (knifeCount == 1 && set.growOneKnife.texture.id > 0) {
+                        set.growOneKnife.Draw(visualMushPos, 72.0f);
+                        continue;
+                    } else if (set.grow.texture.id > 0) {
+                        set.grow.Draw(visualMushPos, 72.0f);
+                        continue;
+                    }
+                }
+
+                bool hasActiveKnifeOverlay = false;
+                for (const auto& dm : dyingMushrooms) {
+                    if (dm.pos.x == m.pos.x && dm.pos.y == m.pos.y && dm.startDelay <= 0.0f) {
+                        MushroomVisualSet& mset = GetMushroomVisualSet(m.type);
+                        bool hasAnim =
+                            (dm.state == CACTUS_DEAD_NORMAL && ((dm.hasKnife && mset.deathKnife.texture.id > 0) || mset.death.texture.id > 0)) ||
+                            (dm.state == CACTUS_DEAD_KNIFE_TOP_RIGHT && ((dm.hasKnife && mset.deadTopRightOnKnife.texture.id > 0) || mset.deadTopRight.texture.id > 0)) ||
+                            (dm.state == CACTUS_DEAD_KNIFE_TOP_LEFT && ((dm.hasKnife && mset.deadTopLeftOnKnife.texture.id > 0) || mset.deadTopLeft.texture.id > 0)) ||
+                            (dm.state == CACTUS_DEAD_KNIFE_DOWN_LEFT && ((dm.hasKnife && mset.deadDownLeftOnKnife.texture.id > 0) || mset.deadDownLeft.texture.id > 0)) ||
+                            (dm.state == CACTUS_DEAD_KNIFE_DOWN_RIGHT && ((dm.hasKnife && mset.deadDownRightOnKnife.texture.id > 0) || mset.deadDownRight.texture.id > 0));
+                        if (hasAnim) {
+                            hasActiveKnifeOverlay = true;
+                            break;
+                        }
+                    }
+                }
+                if (hasActiveKnifeOverlay) {
+                    continue;
+                }
+
+                if (knifeCount >= 2 && set.idleTwoKnives.id > 0) {
+                    DrawCenteredTexture(set.idleTwoKnives, visualMushPos, 72.0f);
+                } else if (knifeCount == 1 && set.idleKnife.id > 0) {
+                    DrawCenteredTexture(set.idleKnife, visualMushPos, 72.0f);
+                } else if (set.idle.id > 0) {
+                    DrawCenteredTexture(set.idle, visualMushPos, 72.0f);
+                } else {
+                    Color fallback = (m.type == MSH_HP) ? RED : (m.type == MSH_SHIELD) ? SKYBLUE : ORANGE;
+                    DrawCircle((int)visualMushPos.x, (int)visualMushPos.y, 14, fallback);
+                }
+            }
+
+            // Dying Mushrooms View Models (knife-hit overlay; mushroom stays alive)
+            for (const auto& dm : dyingMushrooms) {
+                Vector2 visualPos = {
+                    dm.pos.x * 100.0f + 80.0f,
+                    dm.pos.y * 130.0f + 225.0f
+                };
+                MushroomVisualSet& set = GetMushroomVisualSet(dm.type);
+
+                if (dm.startDelay > 0.0f) {
+                    continue;
+                }
+
+                switch (dm.state) {
+                    case CACTUS_DEAD_NORMAL:
+                        if (dm.hasKnife && set.deathKnife.texture.id > 0) set.deathKnife.Draw(visualPos, 72.0f);
+                        else if (set.death.texture.id > 0) set.death.Draw(visualPos, 72.0f);
+                        break;
+                    case CACTUS_DEAD_KNIFE_TOP_RIGHT:
+                        if (dm.hasKnife && set.deadTopRightOnKnife.texture.id > 0) set.deadTopRightOnKnife.Draw(visualPos, 72.0f);
+                        else if (set.deadTopRight.texture.id > 0) set.deadTopRight.Draw(visualPos, 72.0f);
+                        break;
+                    case CACTUS_DEAD_KNIFE_TOP_LEFT:
+                        if (dm.hasKnife && set.deadTopLeftOnKnife.texture.id > 0) set.deadTopLeftOnKnife.Draw(visualPos, 72.0f);
+                        else if (set.deadTopLeft.texture.id > 0) set.deadTopLeft.Draw(visualPos, 72.0f);
+                        break;
+                    case CACTUS_DEAD_KNIFE_DOWN_LEFT:
+                        if (dm.hasKnife && set.deadDownLeftOnKnife.texture.id > 0) set.deadDownLeftOnKnife.Draw(visualPos, 72.0f);
+                        else if (set.deadDownLeft.texture.id > 0) set.deadDownLeft.Draw(visualPos, 72.0f);
+                        break;
+                    case CACTUS_DEAD_KNIFE_DOWN_RIGHT:
+                        if (dm.hasKnife && set.deadDownRightOnKnife.texture.id > 0) set.deadDownRightOnKnife.Draw(visualPos, 72.0f);
+                        else if (set.deadDownRight.texture.id > 0) set.deadDownRight.Draw(visualPos, 72.0f);
+                        break;
+                    default:
+                        break;
+                }
             }
 
             // Cycle Tracker
