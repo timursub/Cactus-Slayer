@@ -30,6 +30,21 @@ struct MushroomVisualSet {
     AnimatedSprite deadDownRightOnKnife;
 };
 
+struct KnifeCellVisualSet {
+    Texture2D oneKnifeTex = { 0 };
+    Texture2D twoKnivesTex = { 0 };
+
+    AnimatedSprite hitTopRight;
+    AnimatedSprite hitTopLeft;
+    AnimatedSprite hitDownLeft;
+    AnimatedSprite hitDownRight;
+
+    AnimatedSprite hitTopRightOnKnife;
+    AnimatedSprite hitTopLeftOnKnife;
+    AnimatedSprite hitDownLeftOnKnife;
+    AnimatedSprite hitDownRightOnKnife;
+};
+
 struct GameAssets {
     // Backgrounds & Screens
     Texture2D bgMain;
@@ -44,10 +59,17 @@ struct GameAssets {
     Texture2D mushKillTexture;
     Texture2D cellTextures[3];
 
+    // UI
+    Texture2D dashBarTextures[4] = { { 0 }, { 0 }, { 0 }, { 0 } }; 
+    Texture2D flowerBarTextures[4] = { { 0 }, { 0 }, { 0 }, { 0 } }; 
+
     //screenOverlays
     Texture2D bgOverlayMenu;
     Texture2D bgOverlayShop;
     Texture2D bgOverlayGame;
+
+    //Shadow
+    Texture2D entityShadow;
 
     // Player Animations Map
     AnimatedSprite playerIdle;
@@ -102,6 +124,10 @@ struct GameAssets {
     MushroomVisualSet mushHp;
     MushroomVisualSet mushShield;
     MushroomVisualSet mushKill;
+
+    // Knife Cell Visual Set
+
+    KnifeCellVisualSet knifeCellVisuals;
 };
 
 

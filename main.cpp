@@ -54,6 +54,18 @@ struct DyingMushroom {
 
 static std::vector<DyingMushroom> dyingMushrooms;
 
+struct KnifeHitEffect {
+    Position pos;
+    CactusAnimState state; // reuses your 4 directional states
+    bool hadKnife;
+    float timer;
+    float startDelay;
+    int currentFrame;
+    int frameDelayCounter;
+};
+
+static std::vector<KnifeHitEffect> knifeHitEffects;
+
 
 
 float GetNextPositionStep(float current, float target, float maxDelta) {
@@ -80,6 +92,7 @@ void ResetGame(GameContext& ctx, const PlayerUpgrades& upgrades) {
     mushrooms.clear();
     growingMushrooms.clear();
     dyingMushrooms.clear();
+    knifeHitEffects.clear();
     droppedKnives.clear();
 
     ctx.dashCharges = 3;
@@ -328,12 +341,24 @@ int main()
         return count;
     };
 
+    auto TryDropKnifeAt = [&](Position pos) {
+        if (pos.x < 0 || pos.x > 2 || pos.y < 0 || pos.y > 2) return;
+        if (CountDroppedKnivesAt(pos) < 2) {
+            droppedKnives.push_back({ pos });
+        }
+    };
+
     auto SpawnCactusWithGrow = [&](Position avoidHero) {
         size_t before = cactuses.size();
         SpawnCactus(avoidHero);
         if (cactuses.size() > before) {
             Position spawned = cactuses.back();
             int knivesOnCell = CountDroppedKnivesAt(spawned);
+            growingCactuses.erase(
+                std::remove_if(growingCactuses.begin(), growingCactuses.end(),
+                    [&](const GrowingCactus& gc) { return gc.pos.x == spawned.x && gc.pos.y == spawned.y; }),
+                growingCactuses.end()
+            );
             growingCactuses.push_back({ spawned, 0.45f, 0, 0, knivesOnCell });
         }
     };
@@ -562,6 +587,49 @@ int main()
             it->timer -= dt;
             if (it->timer <= 0.0f) {
                 it = dyingMushrooms.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        for (auto it = knifeHitEffects.begin(); it != knifeHitEffects.end(); ) {
+            if (it->startDelay > 0.0f) {
+                it->startDelay -= dt;
+                ++it;
+                continue;
+            }
+
+            auto& kv = g_Assets.knifeCellVisuals;
+            AnimatedSprite* sprite = nullptr;
+            switch (it->state) {
+                case CACTUS_DEAD_KNIFE_TOP_RIGHT:
+                    sprite = it->hadKnife ? &kv.hitTopRightOnKnife : &kv.hitTopRight;
+                    break;
+                case CACTUS_DEAD_KNIFE_TOP_LEFT:
+                    sprite = it->hadKnife ? &kv.hitTopLeftOnKnife : &kv.hitTopLeft;
+                    break;
+                case CACTUS_DEAD_KNIFE_DOWN_LEFT:
+                    sprite = it->hadKnife ? &kv.hitDownLeftOnKnife : &kv.hitDownLeft;
+                    break;
+                case CACTUS_DEAD_KNIFE_DOWN_RIGHT:
+                default:
+                    sprite = it->hadKnife ? &kv.hitDownRightOnKnife : &kv.hitDownRight;
+                    break;
+            }
+
+            if (sprite != nullptr && sprite->totalFrames > 1 && sprite->frameDelay > 0) {
+                it->frameDelayCounter++;
+                if (it->frameDelayCounter >= sprite->frameDelay) {
+                    it->frameDelayCounter = 0;
+                    if (it->currentFrame + 1 < sprite->totalFrames) {
+                        it->currentFrame++;
+                    }
+                }
+            }
+
+            it->timer -= dt;
+            if (it->timer <= 0.0f) {
+                it = knifeHitEffects.erase(it);
             } else {
                 ++it;
             }
@@ -838,6 +906,12 @@ int main()
                             }
                         }
 
+                        auto CanThrowKnifeInDir = [&](Position from, Position dir) -> bool {
+                            int nx = from.x + dir.x;
+                            int ny = from.y + dir.y;
+                            return (nx >= 0 && nx <= 2 && ny >= 0 && ny <= 2);
+                        };
+
                         // Knife Input
                         bool threwKnife = false;
                         Position knifeDir = {0, 0};
@@ -845,10 +919,16 @@ int main()
                         
                         // Only allow throwing if player has a knife and hasn't moved this frame
                         if (availableKnives > 0 && !moved) {
-                            if (IsKeyPressed(KEY_Q)) { knifeDir = {-1, -1}; threwKnife = true; }
-                            if (IsKeyPressed(KEY_E)) { knifeDir = { 1, -1}; threwKnife = true; }
-                            if (IsKeyPressed(KEY_Z)) { knifeDir = {-1,  1}; threwKnife = true; }
-                            if (IsKeyPressed(KEY_C)) { knifeDir = { 1,  1}; threwKnife = true; }
+                            Position candidateDir = { 0, 0 };
+                            if (IsKeyPressed(KEY_Q)) candidateDir = { -1, -1 };
+                            if (IsKeyPressed(KEY_E)) candidateDir = {  1, -1 };
+                            if (IsKeyPressed(KEY_Z)) candidateDir = { -1,  1 };
+                            if (IsKeyPressed(KEY_C)) candidateDir = {  1,  1 };
+
+                            if ((candidateDir.x != 0 || candidateDir.y != 0) && CanThrowKnifeInDir(hero, candidateDir)) {
+                                knifeDir = candidateDir;
+                                threwKnife = true;
+                            }
                         }
 
                        // MOUSE / TOUCHSCREEN INPUT
@@ -875,8 +955,9 @@ int main()
                                         }
                                         // B. DIAGONAL CELL CLICK (Throw Knife)
                                         else if (absX > 0 && absY > 0) {
-                                            if (availableKnives > 0) {
-                                                knifeDir = { (dx > 0) ? 1 : -1, (dy > 0) ? 1 : -1 };
+                                            Position candidateDir = { (dx > 0) ? 1 : -1, (dy > 0) ? 1 : -1 };
+                                            if (availableKnives > 0 && CanThrowKnifeInDir(hero, candidateDir)) {
+                                                knifeDir = candidateDir;
                                                 threwKnife = true;
                                             }
                                         }
@@ -936,14 +1017,15 @@ int main()
 
                             availableKnives--;
                             Position currKnifePos = hero;
+                            bool hasEmptyCandidate = false;
+                            Position lastEmptyPos = currKnifePos;
                             bool hitCactus = false; // Reset per throw
-
+                            bool hitEntity = false;
                             while (true) {
                                 Position nextKnifePos = { currKnifePos.x + knifeDir.x, currKnifePos.y + knifeDir.y };
 
                                 // Knife hits edge/wall (Miss)
                                 if (nextKnifePos.x < 0 || nextKnifePos.x > 2 || nextKnifePos.y < 0 || nextKnifePos.y > 2) {
-                                    droppedKnives.push_back({currKnifePos});
                                     break;
                                 }
 
@@ -990,12 +1072,12 @@ int main()
                                     SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
                                     movesSinceLastCactusKill = 0;
                                     
-                                    // Knife stops and rests on the cactus's tile
-                                    droppedKnives.push_back({currKnifePos});
-
+                                    // Knife stops and rests on the cactus's actual tile
+                                    TryDropKnifeAt(currKnifePos);
                                     hitCactus = true;
+                                    hitEntity = true;
                                     break;
-                                }
+                                    }
 
                                 // Check if knife hits a mushroom (plays knife-hit anim, does NOT kill it)
                                 bool hitMushroom = false;
@@ -1019,16 +1101,47 @@ int main()
                                     else                                       hitState = CACTUS_DEAD_KNIFE_TOP_LEFT;
 
                                     SpawnDyingMushroom(currKnifePos, hitMushType, hitState, hadKnife, 2.0f / 60.0f, knivesOnCell);
-                                    droppedKnives.push_back({ currKnifePos });
+                                    TryDropKnifeAt(currKnifePos);
 
                                     // Optional: if you want throwing at a mushroom to count as a hit instead of a miss:
                                     // hitCactus = true;
+                                    hitEntity = true;
                                     break;
                                 }
+
+                                hasEmptyCandidate = true;
+                                lastEmptyPos = currKnifePos;
+
 
                                 
                                 
                             }
+                            if (hasEmptyCandidate && !hitEntity) {
+                                int knivesBefore = CountDroppedKnivesAt(lastEmptyPos);
+                                bool hadKnife = (knivesBefore > 0);
+
+                                CactusAnimState hitState = CACTUS_DEAD_KNIFE_DOWN_LEFT;
+                                if (knifeDir.x > 0 && knifeDir.y < 0)      hitState = CACTUS_DEAD_KNIFE_DOWN_LEFT;
+                                else if (knifeDir.x < 0 && knifeDir.y < 0) hitState = CACTUS_DEAD_KNIFE_DOWN_RIGHT;
+                                else if (knifeDir.x < 0 && knifeDir.y > 0) hitState = CACTUS_DEAD_KNIFE_TOP_RIGHT;
+                                else                                       hitState = CACTUS_DEAD_KNIFE_TOP_LEFT;
+
+                                knifeHitEffects.push_back({
+                                    lastEmptyPos,
+                                    hitState,
+                                    hadKnife,
+                                    0.35f,
+                                    2.0f / 60.0f,
+                                    0,
+                                    0
+                                });
+
+                                TryDropKnifeAt(lastEmptyPos);
+                            }
+                            if (!hitEntity && !hasEmptyCandidate) {
+                                availableKnives = std::min(availableKnives + 1, maxKnives);
+                            }
+
                             if (!hitCactus)
                                 {
                                     gameCtx.consecutiveEmptyMoves++;
@@ -1171,7 +1284,9 @@ int main()
                             // 7. Collect dropped knives if ending on knife cell
                             for (auto it = droppedKnives.begin(); it != droppedKnives.end(); ) {
                                 if (it->pos == hero && !IsCactusAt(hero)) {
-                                    availableKnives++;
+                                    if (availableKnives < maxKnives) {
+                                        availableKnives++;
+                                    }
                                     it = droppedKnives.erase(it);
                                 } else {
                                     ++it;
@@ -1401,7 +1516,9 @@ int main()
                             // Collect dropped knives
                             for (auto it = droppedKnives.begin(); it != droppedKnives.end(); ) {
                                 if (it->pos == hero && !IsCactusAt(hero)) {
-                                    availableKnives++;
+                                    if (availableKnives < maxKnives) {
+                                        availableKnives++;
+                                    }
                                     it = droppedKnives.erase(it);
                                 } else {
                                     ++it;
@@ -1615,25 +1732,54 @@ int main()
             DrawTextEx(g_Assets.mainFont, TextFormat("SCORE: %d", score), Vector2{ 15.0f, 38.0f }, 15.0f, 1.0f, BLACK);
             DrawTextEx(g_Assets.mainFont, TextFormat("HP: %d", hp), Vector2{ 15.0f, 61.0f }, 15.0f, 1.0f, RED);
 
-            // Dash Charges
-            DrawTextEx(g_Assets.mainFont, "DASH:", Vector2{ 15.0f, 85.0f }, 12.0f, 1.0f, DARKBLUE);
-            for (int i = 0; i < MAX_DASH_CHARGES; i++) {
-                Color dashColor = (i < dashCharges) ? BLUE : DARKGRAY;
-                DrawRectangle(60 + (i * 16), 87, 12, 9, dashColor);
-                DrawRectangleLines(60 + (i * 16), 87, 12, 9, WHITE);
+            // Dash Bar Indicator (above 3x3 grid; tune dashX / dashY / dashWidth to fit)
+            int clampedDash = std::clamp(dashCharges, 0, 3);
+            Texture2D dashTex = g_Assets.dashBarTextures[clampedDash];
+
+            float dashX = 191.0f;      // <-- change this to move left/right
+            float dashY = 80.0f;     // <-- change this to move up/down
+            float dashWidth = 132.0f; // <-- change this to scale size
+
+            if (dashTex.id > 0 && dashTex.width > 0 && dashTex.height > 0) {
+                float aspect = (float)dashTex.height / (float)dashTex.width;
+                Rectangle dashSrc = { 0.0f, 0.0f, (float)dashTex.width, (float)dashTex.height };
+                Rectangle dashDst = { dashX, dashY, dashWidth, dashWidth * aspect };
+                DrawTexturePro(dashTex, dashSrc, dashDst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+            } else {
+                DrawTextEx(g_Assets.mainFont, "DASH:", Vector2{ dashX, dashY + 4.0f }, 12.0f, 1.0f, DARKBLUE);
+                for (int i = 0; i < MAX_DASH_CHARGES; i++) {
+                    Color dashColor = (i < clampedDash) ? BLUE : DARKGRAY;
+                    DrawRectangle((int)(dashX + 45.0f + i * 16), (int)(dashY + 6.0f), 12, 9, dashColor);
+                    DrawRectangleLines((int)(dashX + 45.0f + i * 16), (int)(dashY + 6.0f), 12, 9, WHITE);
+                }
             }
             
             // Knives Counter
             DrawTextEx(g_Assets.mainFont, TextFormat("KNIVES: %d/%d", availableKnives, maxKnives), Vector2{ 220.0f, 85.0f }, 12.0f, 1.0f, BROWN);
 
-            // Flowers Indicators
-            DrawTextEx(g_Assets.mainFont, "FLOWERS", Vector2{ 250.0f, 15.0f }, 12.0f, 1.0f, DARKGREEN);
-            for (int i = 0; i < 3; i++) {
-                int slotX = 250 + (i * 28);
-                int slotY = 45;
-                Color flowerColor = (i < flowers) ? PINK : DARKGRAY;
-                DrawCircle(slotX, slotY, 8, flowerColor);
-                DrawCircleLines(slotX, slotY, 9, WHITE);
+
+            // Flowers Bar Indicator 
+            int clampedFlowers = std::clamp(flowers, 0, 3);
+            Texture2D flowerTex = g_Assets.flowerBarTextures[clampedFlowers];
+
+            float flowerX = 196.0f;     // <-- move left/right
+            float flowerY = 30.0f;     // <-- move up/down
+            float flowerWidth = 128.0f; // <-- scale size
+
+            if (flowerTex.id > 0 && flowerTex.width > 0 && flowerTex.height > 0) {
+                float aspect = (float)flowerTex.height / (float)flowerTex.width;
+                Rectangle flowerSrc = { 0.0f, 0.0f, (float)flowerTex.width, (float)flowerTex.height };
+                Rectangle flowerDst = { flowerX, flowerY, flowerWidth, flowerWidth * aspect };
+                DrawTexturePro(flowerTex, flowerSrc, flowerDst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+            } else {
+                DrawTextEx(g_Assets.mainFont, "FLOWERS", Vector2{ flowerX, flowerY - 14.0f }, 12.0f, 1.0f, DARKGREEN);
+                for (int i = 0; i < 3; i++) {
+                    int slotX = (int)(flowerX + 12.0f + i * 28.0f);
+                    int slotY = (int)(flowerY + 12.0f);
+                    Color flowerColor = (i < clampedFlowers) ? PINK : DARKGRAY;
+                    DrawCircle(slotX, slotY, 8, flowerColor);
+                    DrawCircleLines(slotX, slotY, 9, WHITE);
+                }
             }
 
             
@@ -1645,6 +1791,16 @@ int main()
                 Rectangle src = { 0.0f, 0.0f, (float)tex.width, (float)tex.height };
                 Rectangle dst = { centerPos.x - w * 0.5f, centerPos.y - h * 0.5f, w, h };
                 DrawTexturePro(tex, src, dst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+            };
+
+            auto DrawEntityShadow = [&](Vector2 centerPos, float targetWidth = 72.0f, float yOffset = 18.0f, float xOffset = 0.0f) {
+                if (g_Assets.entityShadow.id > 0) {
+                    DrawCenteredTexture(
+                        g_Assets.entityShadow,
+                        Vector2{ centerPos.x + xOffset, centerPos.y + yOffset },
+                        targetWidth
+                    );
+                }
             };
 
             // Helper to pick an AnimatedSprite with safe fallback to a static PNG
@@ -1659,21 +1815,15 @@ int main()
             };
 
             // Cacti Entities
+            
             for (const auto& cactus : cactuses) {
                 Vector2 visualCactusPos = {
                     cactus.x * 100.0f + 80.0f,
                     cactus.y * 130.0f + 225.0f
                 };
+                DrawEntityShadow(visualCactusPos, 72.0f, 6.0f);
 
                 const int knifeCount = CountDroppedKnivesAt({ cactus.x, cactus.y });
-
-                bool isGrowing = false;
-                for (const auto& gc : growingCactuses) {
-                    if (gc.pos.x == cactus.x && gc.pos.y == cactus.y) {
-                        isGrowing = true;
-                        break;
-                    }
-                }
 
                 const GrowingCactus* activeGrow = nullptr;
                 for (const auto& gc : growingCactuses) {
@@ -1690,21 +1840,15 @@ int main()
                     } else if (knifeCount == 1 && g_Assets.cactusGrowOneKnife.texture.id > 0) {
                         sprite = &g_Assets.cactusGrowOneKnife;
                     }
-
-                    if (sprite->texture.id > 0 && sprite->animImage.data != nullptr && sprite->totalFrames > 0) {
-                        static AnimatedSprite* lastUploadedSprite = nullptr;
-                        static int lastUploadedFrame = -1;
-
-                        int frame = std::clamp(activeGrow->currentFrame, 0, sprite->totalFrames - 1);
-                        if (lastUploadedSprite != sprite || lastUploadedFrame != frame) {
-                            unsigned int offset = (unsigned int)(sprite->animImage.width * sprite->animImage.height * 4 * frame);
-                            UpdateTexture(sprite->texture, ((unsigned char*)sprite->animImage.data) + offset);
-                            lastUploadedSprite = sprite;
-                            lastUploadedFrame = frame;
-                        }
+                    if (sprite->bakedFrames && !sprite->frameTextures.empty()) {
+                        sprite->DrawFrame(visualCactusPos, 72.0f, activeGrow->currentFrame);
+                        continue;
+                    }
+                    if (sprite->texture.id > 0) {
                         sprite->Draw(visualCactusPos, 72.0f);
                         continue;
                     }
+
                 }
 
                 if (knifeCount >= 2 && g_Assets.cactusIdleTwoKnives.id > 0) {
@@ -1726,6 +1870,9 @@ int main()
                     dc.pos.x * 100.0f + 80.0f,
                     dc.pos.y * 130.0f + 225.0f
                 };
+
+                DrawEntityShadow(visualPos, 72.0f, 6.0f);
+                
 
                 if (dc.startDelay > 0.0f) {
                     if (dc.knifeCount >= 2 && g_Assets.cactusIdleTwoKnives.id > 0) {
@@ -1776,25 +1923,79 @@ int main()
 
                
 
-            // Dropped Knives Entities
-            for (const auto& k : droppedKnives) {
-                bool onMushroom = false;
-                for (const auto& m : mushrooms) {
-                    if (m.pos.x == k.pos.x && m.pos.y == k.pos.y) {
-                        onMushroom = true;
-                        break;
+            // Dropped Knives on Empty Cells (1 or 2 PNGs)
+            for (int y = 0; y < 3; y++) {
+                for (int x = 0; x < 3; x++) {
+                    Position cellPos = { x, y };
+                    if (IsCactusAt(cellPos)) continue;
+
+                    bool hasMushroom = false;
+                    for (const auto& m : mushrooms) {
+                        if (m.pos == cellPos) {
+                            hasMushroom = true;
+                            break;
+                        }
+                    }
+                    if (hasMushroom) continue;
+
+                    int count = CountDroppedKnivesAt(cellPos);
+                    if (count <= 0) continue;
+
+                    Vector2 visualCellPos = {
+                        x * 100.0f + 80.0f,
+                        y * 130.0f + 225.0f
+                    };
+
+                    if (count >= 2 && g_Assets.knifeCellVisuals.twoKnivesTex.id > 0) {
+                        DrawCenteredTexture(g_Assets.knifeCellVisuals.twoKnivesTex, visualCellPos, 72.0f);
+                    } else if (g_Assets.knifeCellVisuals.oneKnifeTex.id > 0) {
+                        DrawCenteredTexture(g_Assets.knifeCellVisuals.oneKnifeTex, visualCellPos, 72.0f);
                     }
                 }
-                if (onMushroom) continue;
+            }
 
-                int kX = k.pos.x * 100 + 72;
-                int kY = k.pos.y * 130 + 215;
-                DrawRectangle(kX, kY, 16, 20, BROWN);
-                DrawTriangle({ (float)kX, (float)kY }, { (float)kX + 16, (float)kY }, { (float)kX + 8, (float)kY - 12 }, LIGHTGRAY);
+            // Empty-cell Knife Hit Overlays
+            for (const auto& kh : knifeHitEffects) {
+                if (kh.startDelay > 0.0f) continue;
+
+                Vector2 visualPos = {
+                    kh.pos.x * 100.0f + 80.0f,
+                    kh.pos.y * 130.0f + 225.0f
+                };
+
+
+                // In Step 5 (update loop) and Step 6 (DrawGameScene)
+                auto& kv = g_Assets.knifeCellVisuals;
+                AnimatedSprite* sprite = nullptr;
+                switch (kh.state) {
+                    case CACTUS_DEAD_KNIFE_TOP_RIGHT:
+                        sprite = kh.hadKnife ? &kv.hitTopRightOnKnife : &kv.hitTopRight;
+                        break;
+                    case CACTUS_DEAD_KNIFE_TOP_LEFT:
+                        sprite = kh.hadKnife ? &kv.hitTopLeftOnKnife : &kv.hitTopLeft;
+                        break;
+                    case CACTUS_DEAD_KNIFE_DOWN_LEFT:
+                        sprite = kh.hadKnife ? &kv.hitDownLeftOnKnife : &kv.hitDownLeft;
+                        break;
+                    case CACTUS_DEAD_KNIFE_DOWN_RIGHT:
+                    default:
+                        sprite = kh.hadKnife ? &kv.hitDownRightOnKnife : &kv.hitDownRight;
+                        break;
+                }
+
+                if (sprite != nullptr) {
+                    if (sprite->bakedFrames && !sprite->frameTextures.empty()) {
+                        sprite->DrawFrame(visualPos, 72.0f, kh.currentFrame);
+                    } else if (sprite->texture.id > 0) {
+                        sprite->Draw(visualPos, 72.0f);
+                    }
+                }
             }
 
             // HERO
             Vector2 visualHeroPos = currentVisualPos;
+
+            DrawEntityShadow(visualHeroPos, 72.0f, 4.0f, -4.0f);
 
             // Draw Animated Hero
             switch (g_Assets.currentHeroState) {
@@ -1883,6 +2084,9 @@ int main()
                     m.pos.x * 100.0f + 80.0f,
                     m.pos.y * 130.0f + 225.0f
                 };
+
+                DrawEntityShadow(visualMushPos, 48.0f, 4.0f, 0.0f);
+
                 MushroomVisualSet& set = GetMushroomVisualSet(m.type);
                 const int knifeCount = CountDroppedKnivesAt(m.pos);
 

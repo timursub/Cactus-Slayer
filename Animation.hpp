@@ -1,5 +1,6 @@
 #pragma once
 #include "raylib.h"
+#include <vector>
 #include <string>
 #include <unordered_map>
 
@@ -15,10 +16,17 @@ struct AnimatedSprite {
     bool isFinished = false;
 
     void LoadGif(const char* filePath, int delay);
-    void Update(); // <--- NO PARAMETERS
+    void Update(); 
     void Draw(Vector2 centerPos, float targetWidth, Color tint = WHITE, bool flipHorizontal = false);
     void Reset();
     void Unload();
+
+    std::vector<Texture2D> frameTextures;
+    bool bakedFrames = false;
+
+    void BakeFrameTextures();
+    void UnloadBakedFrames();
+    void DrawFrame(Vector2 position, float targetWidth, int frameIndex, Color tint = WHITE, bool flipX = false) const;
 };
 
 // Player Visual States
