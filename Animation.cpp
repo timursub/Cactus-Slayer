@@ -10,6 +10,7 @@ void AnimatedSprite::LoadGif(const char* filePath, int delay) {
     isFinished = false;
 }
 
+
 void AnimatedSprite::BakeFrameTextures() {
     UnloadBakedFrames();
 
@@ -18,9 +19,7 @@ void AnimatedSprite::BakeFrameTextures() {
     }
 
     int frameHeight = animImage.height;
-    // Raylib LoadImageAnim stacks frames vertically as (frameHeight * totalFrames) in RGBA8.
-    // If your loader already packed frames into contiguous per-frame buffers, this still matches
-    // when frameSizeInBytes == width * height * 4.
+    
     size_t frameBytes = (size_t)animImage.width * (size_t)frameHeight * 4;
     size_t totalBytes = (size_t)GetPixelDataSize(animImage.width, animImage.height * totalFrames, animImage.format);
 
@@ -107,9 +106,10 @@ void AnimatedSprite::Update() {
             }
         }
 
-        // Update GPU texture buffer with current frame offset
-        unsigned int nextFrameOffset = animImage.width * animImage.height * 4 * currentFrame;
-        UpdateTexture(texture, ((unsigned char*)animImage.data) + nextFrameOffset);
+        if (!bakedFrames && animImage.data != nullptr && texture.id > 0) {
+            size_t nextFrameOffset = (size_t)animImage.width * (size_t)animImage.height * 4 * (size_t)currentFrame;
+            UpdateTexture(texture, ((unsigned char*)animImage.data) + nextFrameOffset);
+        }
     }
 }
 
@@ -136,7 +136,7 @@ void AnimatedSprite::Reset() {
     currentFrame = 0;
     frameDelayCounter = 0;
     isFinished = false;
-    if (animImage.data != nullptr && texture.id > 0) {
+    if (!bakedFrames && animImage.data != nullptr && texture.id > 0) {
         UpdateTexture(texture, animImage.data);
     }
 }

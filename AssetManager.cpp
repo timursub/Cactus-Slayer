@@ -155,11 +155,68 @@ void LoadAllGameAssets() {
         }
     }
 
+    // Pause Button
+    const char* pauseNormalPath = "Assets/UI/B_Pause_0.png";
+    const char* pausePressedPath = "Assets/UI/B_Pause_1.png";
+
+    if (FileExists(pauseNormalPath)) {
+        g_Assets.pauseBtnNormal = LoadTexture(pauseNormalPath);
+        SetTextureFilter(g_Assets.pauseBtnNormal, TEXTURE_FILTER_POINT);
+    }
+    if (FileExists(pausePressedPath)) {
+        g_Assets.pauseBtnPressed = LoadTexture(pausePressedPath);
+        SetTextureFilter(g_Assets.pauseBtnPressed, TEXTURE_FILTER_POINT);
+    }
+
+    // Main Menu Logo Animation
+    const char* menuLogoPath = "Assets/UI/Logo_animation.gif";
+    if (FileExists(menuLogoPath)) {
+        g_Assets.menuLogoAnim.LoadGif(menuLogoPath, 6);
+        g_Assets.menuLogoAnim.isOneShot = true;
+        g_Assets.menuLogoAnim.BakeFrameTextures();
+        if (g_Assets.menuLogoAnim.texture.id > 0) {
+            SetTextureFilter(g_Assets.menuLogoAnim.texture, TEXTURE_FILTER_POINT);
+        }
+    } else {
+        TraceLog(LOG_WARNING, "Missing menu logo GIF: %s", menuLogoPath);
+    }
+
+    g_Assets.playBtnNormal     = LoadTexture("Assets/UI/Button_green_0.png");
+    g_Assets.playBtnPressed    = LoadTexture("Assets/UI/Button_green_1.png");
+
+    g_Assets.upgradesBtnNormal = LoadTexture("Assets/UI/Button play_0.png");
+    g_Assets.upgradesBtnPressed= LoadTexture("Assets/UI/Button play_1.png");
+
+    g_Assets.settingsBtnNormal = LoadTexture("Assets/UI/Settings_button_0.png");
+    g_Assets.settingsBtnPressed= LoadTexture("Assets/UI/Settings_button_1.png");
+
+
+    //Upgardes UI
+
+    g_Assets.upgradeBtnAvailableTex = LoadTexture("Assets/UI/LButton_Green_0.png");
+    g_Assets.upgradeBtnPressedTex   = LoadTexture("Assets/UI/LButton_Green_1.png");
+    g_Assets.upgradeBtnLockedTex    = LoadTexture("Assets/UI/LButton_0.png");
+    g_Assets.shopBackBtnNormal  = LoadTexture("Assets/UI/Beck_0.png");
+    g_Assets.shopBackBtnPressed = LoadTexture("Assets/UI/Beck_1 copy.png");
+
     //Shadow
 
     if (FileExists("Assets/UI/Shadow.png")) {
     g_Assets.entityShadow = LoadTexture("Assets/UI/Shadow.png");
     SetTextureFilter(g_Assets.entityShadow, TEXTURE_FILTER_POINT);
+    }
+
+    //Shield
+
+    const char* shieldPath = "Assets/UI/Shield.gif";
+    if (FileExists(shieldPath)) {
+        g_Assets.shieldAnim.LoadGif(shieldPath, 6);
+        g_Assets.shieldAnim.BakeFrameTextures();
+        if (g_Assets.shieldAnim.texture.id > 0) {
+            SetTextureFilter(g_Assets.shieldAnim.texture, TEXTURE_FILTER_POINT);
+        }
+    } else {
+        TraceLog(LOG_WARNING, "Missing shield GIF: %s", shieldPath);
     }
 
             //NINJA ANIMATIONS
@@ -168,8 +225,8 @@ void LoadAllGameAssets() {
     g_Assets.playerIdle.LoadGif("Assets/Ninja/Ninja.gif", 8);
 
     // Take Damage GIF (when hit by cactus)
-    if (FileExists("/Users/timursabirov/Programing/CactusCombat/Assets/Ninja/Ninja_takeDamage.gif")) {
-        g_Assets.playerTakeDamage.LoadGif("/Users/timursabirov/Programing/CactusCombat/Assets/Ninja/Ninja_takeDamage.gif", 4);
+    if (FileExists("Assets/Ninja/Ninja_takeDamage.gif")) {
+        g_Assets.playerTakeDamage.LoadGif("Assets/Ninja/Ninja_takeDamage.gif", 4);
         g_Assets.playerTakeDamage.isOneShot = true;
     } else {
         g_Assets.playerTakeDamage = g_Assets.playerIdle;
@@ -367,6 +424,7 @@ void LoadAllGameAssets() {
 }
 
 void UpdateAssetAnimations(float dt) {
+    
     // 1. Advance frame counters (Update takes no arguments)
     g_Assets.playerIdle.Update();
     g_Assets.playerDeath.Update();
@@ -390,10 +448,17 @@ void UpdateAssetAnimations(float dt) {
         }
     }
 
+    //Shield
+    if (g_Assets.shieldAnim.texture.id > 0) {
+        g_Assets.shieldAnim.Update();
+    }
+
     // Advance cactus one-shot GIF frames (idle is static)
     auto UpdateIfLoaded = [](AnimatedSprite& sprite) {
         if (sprite.texture.id > 0) sprite.Update();
     };
+
+    //UI
 
     UpdateIfLoaded(g_Assets.cactusDeath);
     UpdateIfLoaded(g_Assets.cactusDeathKnife);
@@ -493,11 +558,36 @@ void UnloadAllGameAssets() {
         }
     }
 
+    if (g_Assets.pauseBtnNormal.id > 0) { UnloadTexture(g_Assets.pauseBtnNormal); g_Assets.pauseBtnNormal = { 0 }; }
+    if (g_Assets.pauseBtnPressed.id > 0) { UnloadTexture(g_Assets.pauseBtnPressed); g_Assets.pauseBtnPressed = { 0 }; }
+
+        // Main menue UI
+    g_Assets.menuLogoAnim.UnloadBakedFrames();
+    g_Assets.menuLogoAnim.Unload();
+
+    if (g_Assets.playBtnNormal.id > 0)     UnloadTexture(g_Assets.playBtnNormal);
+    if (g_Assets.playBtnPressed.id > 0)    UnloadTexture(g_Assets.playBtnPressed);
+    if (g_Assets.upgradesBtnNormal.id > 0) UnloadTexture(g_Assets.upgradesBtnNormal);
+    if (g_Assets.upgradesBtnPressed.id > 0)UnloadTexture(g_Assets.upgradesBtnPressed);
+    if (g_Assets.settingsBtnNormal.id > 0) UnloadTexture(g_Assets.settingsBtnNormal);
+    if (g_Assets.settingsBtnPressed.id > 0)UnloadTexture(g_Assets.settingsBtnPressed);
+
+    //Upgrades UI
+    if (g_Assets.upgradeBtnAvailableTex.id > 0) { UnloadTexture(g_Assets.upgradeBtnAvailableTex); g_Assets.upgradeBtnAvailableTex = { 0 }; }
+    if (g_Assets.upgradeBtnPressedTex.id > 0)   { UnloadTexture(g_Assets.upgradeBtnPressedTex);   g_Assets.upgradeBtnPressedTex   = { 0 }; }
+    if (g_Assets.upgradeBtnLockedTex.id > 0)    { UnloadTexture(g_Assets.upgradeBtnLockedTex);    g_Assets.upgradeBtnLockedTex    = { 0 }; }
+    if (g_Assets.shopBackBtnNormal.id > 0)  { UnloadTexture(g_Assets.shopBackBtnNormal);  g_Assets.shopBackBtnNormal  = { 0 }; }
+    if (g_Assets.shopBackBtnPressed.id > 0) { UnloadTexture(g_Assets.shopBackBtnPressed); g_Assets.shopBackBtnPressed = { 0 }; }
+
     // Unload shadow texture
     if (g_Assets.entityShadow.id > 0) {
     UnloadTexture(g_Assets.entityShadow);
     g_Assets.entityShadow = { 0 };
     }
+
+    //Shield
+    g_Assets.shieldAnim.UnloadBakedFrames();
+    g_Assets.shieldAnim.Unload();   
 
 
     //UNLOAD NINJA ANIMATIONS

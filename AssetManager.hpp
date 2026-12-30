@@ -60,8 +60,29 @@ struct GameAssets {
     Texture2D cellTextures[3];
 
     // UI
+         //game screen
     Texture2D dashBarTextures[4] = { { 0 }, { 0 }, { 0 }, { 0 } }; 
     Texture2D flowerBarTextures[4] = { { 0 }, { 0 }, { 0 }, { 0 } }; 
+    Texture2D pauseBtnNormal = { 0 };
+    Texture2D pauseBtnPressed = { 0 };
+
+        //main menue UI
+    AnimatedSprite menuLogoAnim;
+    Texture2D playBtnNormal = { 0 };
+    Texture2D playBtnPressed = { 0 };
+
+    Texture2D upgradesBtnNormal = { 0 };
+    Texture2D upgradesBtnPressed = { 0 };
+
+    Texture2D settingsBtnNormal = { 0 };
+    Texture2D settingsBtnPressed = { 0 };
+
+        //Upgade screen UI
+    Texture2D upgradeBtnAvailableTex = { 0 };
+    Texture2D upgradeBtnPressedTex   = { 0 };
+    Texture2D upgradeBtnLockedTex    = { 0 }; // not enough flowers 
+    Texture2D shopBackBtnNormal = { 0 };
+    Texture2D shopBackBtnPressed = { 0 };
 
     //screenOverlays
     Texture2D bgOverlayMenu;
@@ -70,6 +91,9 @@ struct GameAssets {
 
     //Shadow
     Texture2D entityShadow;
+
+    //Shield
+    AnimatedSprite shieldAnim;
 
     // Player Animations Map
     AnimatedSprite playerIdle;

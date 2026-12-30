@@ -137,10 +137,154 @@ void ResetGame(GameContext& ctx, const PlayerUpgrades& upgrades) {
 }
 
 
+struct TextureButton {
+    Rectangle bounds = { 0.0f, 0.0f, 0.0f, 0.0f };
+    Texture2D normalTex = { 0 };
+    Texture2D pressedTex = { 0 };
+    const char* label = "";
+    float fontSize = 18.0f;
+    Color textColor = WHITE;
+    float pressTimer = 0.0f;
+    float pressDuration = 0.12f;
+    bool pendingAction = false;
 
- 
+    void TriggerPress(bool actionAfter = false) {
+        pressTimer = pressDuration;
+        pendingAction = actionAfter;
+    }
 
+    // Returns true once when the press animation finishes
+    bool Update(float dt) {
+        if (pressTimer > 0.0f) {
+            pressTimer -= dt;
+            if (pressTimer <= 0.0f) {
+                pressTimer = 0.0f;
+                if (pendingAction) {
+                    pendingAction = false;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
 
+    void Draw(Color fallbackColor = DARKGRAY, const char* fallbackLabel = "*") const {
+        bool isPressed = (pressTimer > 0.0f);
+        Texture2D tex = (isPressed && pressedTex.id > 0) ? pressedTex : normalTex;
+
+        if (tex.id > 0 && tex.width > 0 && tex.height > 0) {
+            Rectangle src = { 0.0f, 0.0f, (float)tex.width, (float)tex.height };
+            DrawTexturePro(tex, src, bounds, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+
+            if (label != nullptr && label[0] != '\0') {
+                Vector2 textSize = MeasureTextEx(g_Assets.mainFont, label, fontSize, 1.0f);
+                Vector2 textPos = {
+                    bounds.x + (bounds.width - textSize.x) * 0.5f,
+                    bounds.y + (bounds.height - textSize.y) * 0.5f + (isPressed ? 2.0f : 0.0f)
+                };
+                DrawTextEx(g_Assets.mainFont, label, textPos, fontSize, 1.0f, textColor);
+            }
+        } else {
+            DrawRectangleRec(bounds, isPressed ? LIGHTGRAY : fallbackColor);
+            DrawRectangleLinesEx(bounds, 2, WHITE);
+            const char* txt = (label != nullptr && label[0] != '\0') ? label : fallbackLabel;
+            Vector2 textSize = MeasureTextEx(g_Assets.mainFont, txt, fontSize, 1.0f);
+            Vector2 textPos = {
+                bounds.x + (bounds.width - textSize.x) * 0.5f,
+                bounds.y + (bounds.height - textSize.y) * 0.5f
+            };
+            DrawTextEx(g_Assets.mainFont, txt, textPos, fontSize, 1.0f, textColor);
+        }
+    }
+};
+
+struct UpgradeButton {
+    Rectangle bounds = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float pressTimer = 0.0f;
+    float pressDuration = 0.12f;
+
+    void TriggerPress() {
+        pressTimer = pressDuration;
+    }
+
+    void Update(float dt) {
+        if (pressTimer > 0.0f) {
+            pressTimer -= dt;
+            if (pressTimer < 0.0f) pressTimer = 0.0f;
+        }
+    }
+
+    void Draw(
+        const char* label,
+        const std::string& fromStr,
+        const std::string& toStr,
+        bool hasNext,
+        int cost,
+        bool maxed,
+        int flowersAvailable,
+        Texture2D availableTex,
+        Texture2D pressedTex,
+        Texture2D lockedTex
+    ) const {
+        bool canAfford = !maxed && (flowersAvailable >= cost);
+        bool isPressed = (pressTimer > 0.0f) && canAfford;
+
+        Texture2D tex = { 0 };
+        if (!canAfford) {
+            tex = lockedTex;
+        } else if (isPressed && pressedTex.id > 0) {
+            tex = pressedTex;
+        } else {
+            tex = availableTex;
+        }
+
+        if (tex.id > 0 && tex.width > 0 && tex.height > 0) {
+            Rectangle src = { 0.0f, 0.0f, (float)tex.width, (float)tex.height };
+            DrawTexturePro(tex, src, bounds, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+        } else {
+            Color fallback = maxed ? DARKGRAY : (canAfford ? (isPressed ? LIGHTGRAY : DARKGREEN) : GRAY);
+            DrawRectangleRec(bounds, fallback);
+            DrawRectangleLinesEx(bounds, 2, WHITE);
+        }
+
+        float yOffset = isPressed ? 2.0f : 0.0f;
+
+        // Tighter horizontal spacing across the button
+        float labelX = bounds.x + 8.0f;
+        float valX   = bounds.x + 135.0f;
+        float costX  = bounds.x + 220.0f;
+        float maxX   = bounds.x + 235.0f;
+
+        float fontSize = 10.0f;
+        Color valColor = canAfford ? ORANGE : GOLD;
+
+        DrawTextEx(g_Assets.mainFont, label, Vector2{ labelX, bounds.y + 13.0f + yOffset }, fontSize, 1.0f, BLACK);
+
+        Vector2 valPos = { valX, bounds.y + 13.0f + yOffset };
+        DrawTextEx(g_Assets.mainFont, fromStr.c_str(), valPos, fontSize, 0.5f, valColor);
+
+        if (hasNext && !maxed) {
+            Vector2 fromSize = MeasureTextEx(g_Assets.mainFont, fromStr.c_str(), fontSize, 0.5f);
+            float arrowX = valPos.x + fromSize.x + 5.0f;
+            float arrowMidY = valPos.y + fontSize * 0.55f;
+
+            DrawTriangle(
+                Vector2{ arrowX, arrowMidY - 2.5f },
+                Vector2{ arrowX, arrowMidY + 2.5f },
+                Vector2{ arrowX + 4.0f, arrowMidY },
+                valColor
+            );
+
+            DrawTextEx(g_Assets.mainFont, toStr.c_str(), Vector2{ arrowX + 8.0f, valPos.y }, fontSize, 0.5f, valColor);
+        }
+
+        if (maxed) {
+            DrawTextEx(g_Assets.mainFont, "MAX", Vector2{ maxX, bounds.y + 13.0f + yOffset }, fontSize, 1.0f, RED);
+        } else {
+            DrawTextEx(g_Assets.mainFont, TextFormat("%df", cost), Vector2{ costX, bounds.y + 13.0f + yOffset }, fontSize, 1.0f, PINK);
+        }
+    }
+};
 int main() 
 {
     
@@ -149,6 +293,18 @@ int main()
 
     const int gameWidth = 360;
     const int gameHeight = 640;
+
+    constexpr float GRID_ORIGIN_X = 30.0f;
+    constexpr float GRID_ORIGIN_Y = 180.0f; // bump this up to shift all 9 cells down
+    constexpr float CELL_W = 100.0f;
+    constexpr float CELL_H = 130.0f;
+
+    auto GridToCenter = [&](int gx, int gy) -> Vector2 {
+        return {
+            GRID_ORIGIN_X + gx * CELL_W + CELL_W * 0.5f,
+            GRID_ORIGIN_Y + gy * CELL_H + CELL_H * 0.5f
+        };
+    };
 
     InitWindow(540, 960, "Cactus Grid - Pixel Edition");
     SetTargetFPS(60);
@@ -175,6 +331,9 @@ int main()
     GameState gameState = STATE_PLAYING;
     bool isDying = false;
     float deathScreenTimer = 0.0f;
+    float logoFreezeTimer = 0.0f;
+    const float logoFreezeDuration = 1.5f;
+    bool logoIsFrozen = false;
     const float deathScreenDelay = 1.0f;
     float shieldEndTime = 0; 
     //chack if we need new cactus
@@ -200,10 +359,7 @@ int main()
     SetTextureFilter(target.texture, TEXTURE_FILTER_POINT);
 
 
-    Vector2 currentVisualPos = { 
-    hero.x * 100.0f + 30.0f + 50.0f, 
-    hero.y * 130.0f + 160.0f + 65.0f 
-    };
+    Vector2 currentVisualPos = GridToCenter(hero.x, hero.y);
 
     // Movement speed in pixels per second (we can tweak this later!)
     float moveSpeed = 1000.0f;
@@ -426,10 +582,41 @@ int main()
     };
 
     // UI Buttons & Layout Rectangles
-    Rectangle playBtn = { 100, 220, 160, 50 };
-    Rectangle upgradesBtn = { 100, 290, 160, 50 };
-    Rectangle settingsBtn = { gameWidth - 45, 10, 35, 35 };
+  TextureButton playButton = {
+        { 100.0f, 340.0f, 160.0f, 50.0f },
+        g_Assets.playBtnNormal,
+        g_Assets.playBtnPressed,
+        "Play", 18.0f, BLACK
+    };
+
+    TextureButton upgradesButton = {
+        { 100.0f, 420.0f, 160.0f, 50.0f },
+        g_Assets.upgradesBtnNormal,
+        g_Assets.upgradesBtnPressed,
+        "Upgrades", 16.0f, BLACK
+    };
+
+    TextureButton settingsButton = {
+        { (float)gameWidth - 52.0f, 20.0f, 35.0f, 35.0f },
+        g_Assets.settingsBtnNormal,
+        g_Assets.settingsBtnPressed,
+        "", 18.0f, WHITE
+    };
+
+    TextureButton pauseButton = {
+        { (float)gameWidth - 38.0f, 30.0f, 31.0f, 31.0f },
+        g_Assets.pauseBtnNormal,
+        g_Assets.pauseBtnPressed,
+        "", 18.0f, WHITE
+    };
     Rectangle backBtn = { 15, 15, 70, 30 };
+    TextureButton shopBackButton = {
+        { 13.0f, 32.0f, 45.0f, 25.0f },
+        g_Assets.shopBackBtnNormal,
+        g_Assets.shopBackBtnPressed,
+        "", 14.0f, WHITE
+    };
+    
 
     Rectangle proceedBtn = { 100, 220, 160, 45 };
     Rectangle pauseSettingsBtn = { 100, 280, 160, 45 };
@@ -440,12 +627,12 @@ int main()
     Rectangle volBar = { 50, 310, 260, 20 };          // Universal back button
 
     // Shop UI Button Layouts
-    Rectangle btnPlayerHp  = { 20, 90,  320, 40 };
-    Rectangle btnShield    = { 20, 140, 320, 40 };
-    Rectangle btnMushHp    = { 20, 190, 320, 40 };
-    Rectangle btnSpawnRate = { 20, 240, 320, 40 };
-    Rectangle btnMushKill  = { 20, 290, 320, 40 };
-    Rectangle btnKnives    = { 20, 340, 320, 40 };
+    UpgradeButton btnPlayerHp  = { { 37, 90,  290, 40 } };
+    UpgradeButton btnShield    = { { 37, 140, 290, 40 } };
+    UpgradeButton btnMushHp    = { { 37, 190, 290, 40 } };
+    UpgradeButton btnSpawnRate = { { 37, 240, 290, 40 } };
+    UpgradeButton btnMushKill  = { { 37, 290, 290, 40 } };
+    UpgradeButton btnKnives    = { { 37, 340, 290, 40 } };
 
     // Game Over UI Buttons
     Rectangle restartBtn = { 80, 360, 200, 50 };
@@ -458,7 +645,7 @@ int main()
     deathScreenTimer = 0.0f;
     g_Assets.playerDeath.Reset();
     g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
-    currentVisualPos = Vector2{ hero.x * 100.0f + 80.0f, hero.y * 130.0f + 225.0f };
+    currentVisualPos = GridToCenter(hero.x, hero.y);
 
     
     Vector2 rawMouse = { 0 };
@@ -478,7 +665,12 @@ int main()
         if (drawCells) {
             for (int r = 0; r < 3; r++) {
                 for (int c = 0; c < 3; c++) {
-                    Rectangle cellRec = { (float)(c * 100) + 30.0f, (float)(r * 130) + 160.0f, 100.0f, 130.0f };
+                    Rectangle cellRec = {
+                        GRID_ORIGIN_X + c * CELL_W,
+                        GRID_ORIGIN_Y + r * CELL_H,
+                        CELL_W,
+                        CELL_H
+                    };
                     int variant = cellVariants[r][c];
                     if (variant < 0 || variant > 2) variant = 0;
 
@@ -516,6 +708,41 @@ int main()
 
         // Update animation frame timers every frame
         UpdateAssetAnimations(dt);
+
+        // update pause button 
+        if (pauseButton.Update(dt)) {
+            isPaused = true;
+        }
+        if (playButton.Update(dt)) {
+            ResetGame(gameCtx, playerUpgrades);
+            SyncVarsFromContext();
+            isDying = false;
+            deathScreenTimer = 0.0f;
+            g_Assets.playerDeath.Reset();
+            g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
+            currentVisualPos = GridToCenter(hero.x, hero.y);
+            currentScene = SCENE_GAME;
+        }
+        if (upgradesButton.Update(dt)) {
+            currentScene = SCENE_UPGRADES;
+        }
+        if (settingsButton.Update(dt)) {
+            showSettings = true;
+        }
+
+        if (shopBackButton.Update(dt)) {
+            currentScene = SCENE_MAIN_MENU;
+            g_Assets.menuLogoAnim.Reset();
+            logoIsFrozen = false;
+            logoFreezeTimer = 0.0f;
+        }
+
+        btnPlayerHp.Update(dt);
+        btnShield.Update(dt);
+        btnMushHp.Update(dt);
+        btnSpawnRate.Update(dt);
+        btnMushKill.Update(dt);
+        btnKnives.Update(dt);
 
         // Tick dying cactus view models and remove once finished
         for (auto it = dyingCactuses.begin(); it != dyingCactuses.end(); ) {
@@ -637,10 +864,7 @@ int main()
 
         // Target pixel coordinates of hero's current logical grid tile
         // 1. Target pixel coordinates of hero's current logical grid tile
-        Vector2 targetVisualPos = {
-            hero.x * 100.0f + 80.0f,
-            hero.y * 130.0f + 225.0f
-        };
+        Vector2 targetVisualPos = GridToCenter(hero.x, hero.y);
 
         // 2. Compute delta and remaining distance
         float slideDx = targetVisualPos.x - currentVisualPos.x;
@@ -707,6 +931,24 @@ int main()
         {
             case SCENE_MAIN_MENU: 
             {
+                if (g_Assets.menuLogoAnim.texture.id > 0) {
+                    if (!logoIsFrozen) {
+                        g_Assets.menuLogoAnim.Update();
+                        if (g_Assets.menuLogoAnim.isFinished) {
+                            logoIsFrozen = true;
+                            logoFreezeTimer = 0.0f;
+                            g_Assets.menuLogoAnim.currentFrame = 0;
+                        }
+                    } else {
+                        logoFreezeTimer += GetFrameTime();
+                        g_Assets.menuLogoAnim.currentFrame = 0;
+                        if (logoFreezeTimer >= logoFreezeDuration) {
+                            logoIsFrozen = false;
+                            logoFreezeTimer = 0.0f;
+                            g_Assets.menuLogoAnim.Reset();
+                        }
+                    }
+                }
                 // 1. If Settings is open over Main Menu, handle Settings input ONLY
                 if (showSettings) {
                     if (CheckCollisionPointRec(mousePoint, backBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -721,22 +963,14 @@ int main()
                 } 
                 // 2. Base Main Menu buttons (ONLY active when Settings is closed)
                 else {
-                    if (CheckCollisionPointRec(mousePoint, playBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                        // Resetting on menu play or game restart
-                        ResetGame(gameCtx, playerUpgrades);
-                        SyncVarsFromContext();
-                        isDying = false;
-                        deathScreenTimer = 0.0f;
-                        g_Assets.playerDeath.Reset();
-                        g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
-                        currentVisualPos = Vector2{ hero.x * 100.0f + 80.0f, hero.y * 130.0f + 225.0f };
-                        currentScene = SCENE_GAME;
+                    if (!playButton.pendingAction && CheckCollisionPointRec(mousePoint, playButton.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        playButton.TriggerPress(true);
                     }
-                    if (CheckCollisionPointRec(mousePoint, upgradesBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                        currentScene = SCENE_UPGRADES;
+                    if (!upgradesButton.pendingAction && CheckCollisionPointRec(mousePoint, upgradesButton.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        upgradesButton.TriggerPress(true);
                     }
-                    if (CheckCollisionPointRec(mousePoint, settingsBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                        showSettings = true; // Open settings overlay over Main Menu
+                    if (!settingsButton.pendingAction && CheckCollisionPointRec(mousePoint, settingsButton.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        settingsButton.TriggerPress(true);
                     }
                 }
                 break;
@@ -744,71 +978,79 @@ int main()
 
             case SCENE_UPGRADES: 
             {
-                if (CheckCollisionPointRec(mousePoint, backBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                    currentScene = SCENE_MAIN_MENU;
+                if (!shopBackButton.pendingAction &&
+                    CheckCollisionPointRec(mousePoint, shopBackButton.bounds) &&
+                    IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                    shopBackButton.TriggerPress(true);
                 }
 
-                // Shield Upgrade Click
-                if (CheckCollisionPointRec(mousePoint, btnShield) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                    // Shield Upgrade Click
+                if (CheckCollisionPointRec(mousePoint, btnShield.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = GetStandardUpgradeCost(playerUpgrades.shieldLvl);
                     if (playerUpgrades.shieldLvl < 5 && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.shieldLvl++;
+                        btnShield.TriggerPress();
                         SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
                         SaveGameData(highestScore, playerUpgrades);
                     }
                 }
 
                 // Max HP Upgrade Click
-                if (CheckCollisionPointRec(mousePoint, btnPlayerHp) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (CheckCollisionPointRec(mousePoint, btnPlayerHp.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = GetStandardUpgradeCost(playerUpgrades.playerHpLvl);
                     if (playerUpgrades.playerHpLvl < 5 && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.playerHpLvl++;
+                        btnPlayerHp.TriggerPress();
                         SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
                         SaveGameData(highestScore, playerUpgrades);
                     }
                 }
 
                 // Mushroom HP Upgrade Click
-                if (CheckCollisionPointRec(mousePoint, btnMushHp) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (CheckCollisionPointRec(mousePoint, btnMushHp.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = GetStandardUpgradeCost(playerUpgrades.hpMushroomLvl);
                     if (playerUpgrades.hpMushroomLvl < 2 && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.hpMushroomLvl++;
+                        btnMushHp.TriggerPress();
                         SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
                         SaveGameData(highestScore, playerUpgrades);
                     }
                 }
 
                 // Mushroom Cactus Kill Upgrade Click
-                if (CheckCollisionPointRec(mousePoint, btnMushKill) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (CheckCollisionPointRec(mousePoint, btnMushKill.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = GetKillMushroomCost(playerUpgrades.killMushroomLvl);
                     if (playerUpgrades.killMushroomLvl < 2 && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.killMushroomLvl++;
+                        btnMushKill.TriggerPress();
                         SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
                         SaveGameData(highestScore, playerUpgrades);
                     }
                 }
 
                 // Spawn Rate Upgrade Click
-                if (CheckCollisionPointRec(mousePoint, btnSpawnRate) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (CheckCollisionPointRec(mousePoint, btnSpawnRate.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = GetStandardUpgradeCost(playerUpgrades.mushSpawnRateLvl);
                     if (playerUpgrades.mushSpawnRateLvl < 5 && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.mushSpawnRateLvl++;
+                        btnSpawnRate.TriggerPress();
                         SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
                         SaveGameData(highestScore, playerUpgrades);
                     }
                 }
 
                 // 2 Knives Upgrade Click
-                if (CheckCollisionPointRec(mousePoint, btnKnives) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (CheckCollisionPointRec(mousePoint, btnKnives.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = 5000;
                     if (playerUpgrades.knifeLvl < 1 && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.knifeLvl = 1;
+                        btnKnives.TriggerPress();
                         SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
                         SaveGameData(highestScore, playerUpgrades);
                     }
@@ -844,13 +1086,20 @@ int main()
                         g_Assets.playerDeath.Reset();
                         g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
                         currentScene = SCENE_MAIN_MENU;
+                        g_Assets.menuLogoAnim.Reset();
+                        logoIsFrozen = false;
+                        logoFreezeTimer = 0.0f;
                     }
                 }
                 // 3. GAMEPLAY INPUTS (Only evaluates when NO overlays are open)
                 else {
                     // Toggle Pause Menu with Gear Button or ESC Key
-                    if ((CheckCollisionPointRec(mousePoint, settingsBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) || IsKeyPressed(KEY_ESCAPE)) {
+                    if (IsKeyPressed(KEY_ESCAPE)) {
                         isPaused = true;
+                    } else if (gameState != STATE_GAME_OVER && !pauseButton.pendingAction &&
+                            CheckCollisionPointRec(mousePoint, pauseButton.bounds) &&
+                            IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        pauseButton.TriggerPress(true);
                     }
 
                     bool isFalling = (g_Assets.currentHeroState == PLAYER_ANIM_FALL &&
@@ -935,8 +1184,12 @@ int main()
                         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !moved && !threwKnife) {
                             for (int r = 0; r < 3; r++) {
                                 for (int c = 0; c < 3; c++) {
-                                    Rectangle tileRec = { (float)(c * 100 + 30), (float)(r * 130 + 160), 100.0f, 130.0f };
-
+                                    Rectangle tileRec = {
+                                        GRID_ORIGIN_X + c * CELL_W,
+                                        GRID_ORIGIN_Y + r * CELL_H,
+                                        CELL_W,
+                                        CELL_H
+                                    };
                                     if (CheckCollisionPointRec(mousePoint, tileRec)) {
                                         int dx = c - hero.x;
                                         int dy = r - hero.y;
@@ -1576,7 +1829,7 @@ int main()
                                             movesSinceLastCactusKill = 0;
                                         }
 
-                                        // --- DYNAMIC STAGE-AWARE INSTANT RESPAWN FIX ---
+                                        // DYNAMIC STAGE-AWARE INSTANT RESPAWN FIX 
                                         int dummyCycle = 0;
                                         int targetCactuses = GetCactusAmount(gameCtx.totalCactiKilled, dummyCycle);
 
@@ -1707,7 +1960,7 @@ int main()
                             deathScreenTimer = 0.0f;
                             g_Assets.playerDeath.Reset();
                             g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
-                            currentVisualPos = Vector2{ hero.x * 100.0f + 80.0f, hero.y * 130.0f + 225.0f };
+                            currentVisualPos = GridToCenter(hero.x, hero.y);
                         }
                         else if (mouseExitClicked) {
                             isDying = false;
@@ -1715,6 +1968,9 @@ int main()
                             g_Assets.playerDeath.Reset();
                             g_Assets.currentHeroState = PLAYER_ANIM_IDLE;
                             currentScene = SCENE_MAIN_MENU;
+                            g_Assets.menuLogoAnim.Reset();
+                            logoIsFrozen = false;
+                            logoFreezeTimer = 0.0f;
                         }
                     }
 
@@ -1727,10 +1983,45 @@ int main()
 
 // LAMBDA FOR RENDER
         auto DrawGameScene = [&]() {
+
+            auto DrawTextOutlined = [&](const char* text, Vector2 pos, float fontSize, float spacing, Color textColor, Color outlineColor = BLACK, float thickness = 1.0f) {
+                // 4-way cross (crispest for small pixel fonts)
+                DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x - thickness, pos.y }, fontSize, spacing, outlineColor);
+                DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x + thickness, pos.y }, fontSize, spacing, outlineColor);
+                DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x, pos.y - thickness }, fontSize, spacing, outlineColor);
+                DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x, pos.y + thickness }, fontSize, spacing, outlineColor);
+
+
+                 DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x - thickness, pos.y - thickness }, fontSize, spacing, outlineColor);
+                 DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x + thickness, pos.y - thickness }, fontSize, spacing, outlineColor);
+                 DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x - thickness, pos.y + thickness }, fontSize, spacing, outlineColor);
+                 DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x + thickness, pos.y + thickness }, fontSize, spacing, outlineColor);
+
+                // Foreground text
+                DrawTextEx(g_Assets.mainFont, text, pos, fontSize, spacing, textColor);
+            };
+
+            
+            const float hiScoreFontSize = 15.0f; 
+            const Vector2 hiScorePos    = { 50.0f, 42.0f };
+
+            const float scoreFontSize   = 15.0f; 
+            const Vector2 scorePos      = { 50.0f, 68.0f }; 
+
+            const float hpFontSize      = 15.0f; 
+            const Vector2 hpPos         = { 70.0f, 99.0f };
+
+            const float streakFontSize  = 13.0f; 
+            const float streakY         = 129.0f;
+            const float streakBarHeight = 2.0f;
+            const float streakBarGap    = 2.0f;  
+            const float graceFontSize   = 12.0f; 
+            const float graceGap        = 6.0f;  
+
             // HUD Top Bar
-            DrawTextEx(g_Assets.mainFont, TextFormat("HI-SCORE: %d", highestScore), Vector2{ 15.0f, 15.0f }, 15.0f, 1.0f, GOLD);
-            DrawTextEx(g_Assets.mainFont, TextFormat("SCORE: %d", score), Vector2{ 15.0f, 38.0f }, 15.0f, 1.0f, BLACK);
-            DrawTextEx(g_Assets.mainFont, TextFormat("HP: %d", hp), Vector2{ 15.0f, 61.0f }, 15.0f, 1.0f, RED);
+            DrawTextOutlined(TextFormat("%d", highestScore), hiScorePos, hiScoreFontSize, 1.0f, BLACK, GOLD);
+            DrawTextEx(g_Assets.mainFont, TextFormat("%d", score), scorePos, scoreFontSize, 1.0f, BLACK);
+            DrawTextEx(g_Assets.mainFont, TextFormat("%d", hp), hpPos, hpFontSize, 1.0f, RED);
 
             // Dash Bar Indicator (above 3x3 grid; tune dashX / dashY / dashWidth to fit)
             int clampedDash = std::clamp(dashCharges, 0, 3);
@@ -1755,7 +2046,7 @@ int main()
             }
             
             // Knives Counter
-            DrawTextEx(g_Assets.mainFont, TextFormat("KNIVES: %d/%d", availableKnives, maxKnives), Vector2{ 220.0f, 85.0f }, 12.0f, 1.0f, BROWN);
+            DrawTextEx(g_Assets.mainFont, TextFormat("%d/%d", availableKnives, maxKnives), Vector2{ 140.0f, 100.0f }, 12.0f, 1.0f, BROWN);
 
 
             // Flowers Bar Indicator 
@@ -1817,10 +2108,7 @@ int main()
             // Cacti Entities
             
             for (const auto& cactus : cactuses) {
-                Vector2 visualCactusPos = {
-                    cactus.x * 100.0f + 80.0f,
-                    cactus.y * 130.0f + 225.0f
-                };
+                Vector2 visualCactusPos = GridToCenter(cactus.x, cactus.y);
                 DrawEntityShadow(visualCactusPos, 72.0f, 6.0f);
 
                 const int knifeCount = CountDroppedKnivesAt({ cactus.x, cactus.y });
@@ -1866,10 +2154,7 @@ int main()
 
             // Dying Cacti View Models (visual only — already dead mechanically)
             for (const auto& dc : dyingCactuses) {
-                Vector2 visualPos = {
-                    dc.pos.x * 100.0f + 80.0f,
-                    dc.pos.y * 130.0f + 225.0f
-                };
+                Vector2 visualPos = GridToCenter(dc.pos.x, dc.pos.y);
 
                 DrawEntityShadow(visualPos, 72.0f, 6.0f);
                 
@@ -1941,10 +2226,7 @@ int main()
                     int count = CountDroppedKnivesAt(cellPos);
                     if (count <= 0) continue;
 
-                    Vector2 visualCellPos = {
-                        x * 100.0f + 80.0f,
-                        y * 130.0f + 225.0f
-                    };
+                    Vector2 visualCellPos = GridToCenter(x, y);
 
                     if (count >= 2 && g_Assets.knifeCellVisuals.twoKnivesTex.id > 0) {
                         DrawCenteredTexture(g_Assets.knifeCellVisuals.twoKnivesTex, visualCellPos, 72.0f);
@@ -1958,10 +2240,7 @@ int main()
             for (const auto& kh : knifeHitEffects) {
                 if (kh.startDelay > 0.0f) continue;
 
-                Vector2 visualPos = {
-                    kh.pos.x * 100.0f + 80.0f,
-                    kh.pos.y * 130.0f + 225.0f
-                };
+                Vector2 visualPos = GridToCenter(kh.pos.x, kh.pos.y);
 
 
                 // In Step 5 (update loop) and Step 6 (DrawGameScene)
@@ -2073,17 +2352,35 @@ int main()
                     break;
             }
 
-            // Draw Shield attached to smooth visual position
+            // Draw Shield GIF attached to smooth visual position (same anchor as hero & shadow)
             if (IsShieldActive(shieldEndTime)) {
-                DrawCircleLines((int)visualHeroPos.x, (int)visualHeroPos.y, 28, SKYBLUE);
+                Vector2 shieldPos = { visualHeroPos.x, visualHeroPos.y }; // tweak offsets if needed
+                float shieldWidth = 72.0f;
+
+                if (g_Assets.shieldAnim.bakedFrames && !g_Assets.shieldAnim.frameTextures.empty()) {
+                    int idx = std::clamp(
+                        g_Assets.shieldAnim.currentFrame,
+                        0,
+                        (int)g_Assets.shieldAnim.frameTextures.size() - 1
+                    );
+                    Texture2D frameTex = g_Assets.shieldAnim.frameTextures[(size_t)idx];
+                    if (frameTex.id > 0 && frameTex.width > 0 && frameTex.height > 0) {
+                        float h = shieldWidth * ((float)frameTex.height / (float)frameTex.width);
+                        Rectangle src = { 0.0f, 0.0f, (float)frameTex.width, (float)frameTex.height };
+                        Rectangle dst = { shieldPos.x - shieldWidth * 0.5f, shieldPos.y - h * 0.5f, shieldWidth, h };
+                        DrawTexturePro(frameTex, src, dst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+                    }
+                } else if (g_Assets.shieldAnim.texture.id > 0) {
+                    g_Assets.shieldAnim.Draw(shieldPos, shieldWidth);
+                } else {
+                    // Fallback if the GIF isn't loaded
+                    DrawCircleLines((int)shieldPos.x, (int)shieldPos.y, 28, SKYBLUE);
+                }
             }
 
             // Mushroom Entities
             for (const auto& m : mushrooms) {
-                Vector2 visualMushPos = {
-                    m.pos.x * 100.0f + 80.0f,
-                    m.pos.y * 130.0f + 225.0f
-                };
+                Vector2 visualMushPos = GridToCenter(m.pos.x, m.pos.y);
 
                 DrawEntityShadow(visualMushPos, 48.0f, 4.0f, 0.0f);
 
@@ -2145,10 +2442,7 @@ int main()
 
             // Dying Mushrooms View Models (knife-hit overlay; mushroom stays alive)
             for (const auto& dm : dyingMushrooms) {
-                Vector2 visualPos = {
-                    dm.pos.x * 100.0f + 80.0f,
-                    dm.pos.y * 130.0f + 225.0f
-                };
+                Vector2 visualPos = GridToCenter(dm.pos.x, dm.pos.y);
                 MushroomVisualSet& set = GetMushroomVisualSet(dm.type);
 
                 if (dm.startDelay > 0.0f) {
@@ -2181,48 +2475,35 @@ int main()
                 }
             }
 
-            // Cycle Tracker
-            DrawTextEx(g_Assets.mainFont, TextFormat("CYCLE: %d", gameCtx.cycleCount + 1), Vector2{ 15.0f, 108.0f }, 12.0f, 1.0f, DARKPURPLE);
-
             // Streak & Grace Charges HUD
             if (gameCtx.isStreakActive) {
                 float centerX = (float)gameWidth / 2.0f;
-                float fontSize = 16.0f;
-
                 Color streakColor = (gameCtx.streakTimeRemaining <= 2.0f) ? ORANGE : GOLD;
+                Color streakBorder = streakColor;
 
-                // Centered streak text using MeasureTextEx
                 const char* streakText = TextFormat("STREAK x%.1f!", gameCtx.streakMultiplier);
-                Vector2 streakTextSize = MeasureTextEx(g_Assets.mainFont, streakText, fontSize, 1.0f);
-                float textX = centerX - (streakTextSize.x / 2.0f);
-                float textY = 108.0f;
+                Vector2 streakTextSize = MeasureTextEx(g_Assets.mainFont, streakText, streakFontSize, 1.0f);
+                float textX = centerX - (streakTextSize.x / 2.0f)+5.0f;
 
-                DrawTextEx(g_Assets.mainFont, streakText, Vector2{ textX, textY }, fontSize, 1.0f, streakColor);
+                DrawTextOutlined(streakText, Vector2{ textX, streakY }, streakFontSize, 1.0f, BROWN, streakBorder);
 
-                // Centered shrinking timer bar
                 const float maxStreakDuration = 4.0f;
-                float fillRatio = gameCtx.streakTimeRemaining / maxStreakDuration;
-                if (fillRatio > 1.0f) fillRatio = 1.0f;
-                if (fillRatio < 0.0f) fillRatio = 0.0f;
+                float fillRatio = std::clamp(gameCtx.streakTimeRemaining / maxStreakDuration, 0.0f, 1.0f);
+                float currentLineWidth = streakTextSize.x * fillRatio;
 
-                float fullLineWidth = streakTextSize.x;
-                float currentLineWidth = fullLineWidth * fillRatio;
-
-                float lineY = textY + fontSize + 2.0f;
-                float lineHeight = 2.0f;
+                float lineY = streakY + streakFontSize + streakBarGap;
                 float lineX = centerX - (currentLineWidth / 2.0f);
 
-                DrawRectangle((int)lineX, (int)lineY, (int)currentLineWidth, (int)lineHeight, streakColor);
+                DrawRectangle((int)lineX, (int)lineY, (int)currentLineWidth, (int)streakBarHeight, streakColor);
 
-                // Grace Charges Indicator
-                const char* graceText = IsShieldActive(shieldEndTime) 
-                    ? "GRACE: INF" 
+                const char* graceText = IsShieldActive(shieldEndTime)
+                    ? "GRACE: INF"
                     : TextFormat("GRACE: %d/%d", gameCtx.currentGraceCharges, gameCtx.maxGraceCapacity);
-                    
-                Vector2 graceTextSize = MeasureTextEx(g_Assets.mainFont, graceText, 12.0f, 1.0f);
+
+                Vector2 graceTextSize = MeasureTextEx(g_Assets.mainFont, graceText, graceFontSize, 1.0f);
                 Color graceColor = IsShieldActive(shieldEndTime) ? SKYBLUE : ORANGE;
-                
-                DrawTextEx(g_Assets.mainFont, graceText, Vector2{ centerX - (graceTextSize.x / 2.0f), lineY + 6.0f }, 12.0f, 1.0f, graceColor);
+
+                DrawTextEx(g_Assets.mainFont, graceText, Vector2{ centerX - (graceTextSize.x / 2.0f), lineY + graceGap }, graceFontSize, 1.0f, graceColor);
             }
 
             // Game Over Overlay
@@ -2256,26 +2537,64 @@ int main()
 
         switch (currentScene) 
             {
-                case SCENE_MAIN_MENU: 
-                {
+                case SCENE_MAIN_MENU:
+{
                     DrawBackgroundWithOverlay(g_Assets.bgOverlayMenu);
+
+                    Rectangle logoDst = { 0.0f, 0.0f, (float)gameWidth, (float)gameHeight };
+
+                    if (g_Assets.menuLogoAnim.bakedFrames && !g_Assets.menuLogoAnim.frameTextures.empty()) {
+                        int frameIdx = logoIsFrozen ? 0 : g_Assets.menuLogoAnim.currentFrame;
+                        frameIdx = std::clamp(frameIdx, 0, (int)g_Assets.menuLogoAnim.frameTextures.size() - 1);
+                        Texture2D frameTex = g_Assets.menuLogoAnim.frameTextures[(size_t)frameIdx];
+                        if (frameTex.id > 0 && frameTex.width > 0 && frameTex.height > 0) {
+                            Rectangle logoSrc = { 0.0f, 0.0f, (float)frameTex.width, (float)frameTex.height };
+                            DrawTexturePro(frameTex, logoSrc, logoDst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+                        }
+                    } else if (g_Assets.menuLogoAnim.texture.id > 0) {
+                        Rectangle logoSrc = { 0.0f, 0.0f, (float)g_Assets.menuLogoAnim.texture.width, (float)g_Assets.menuLogoAnim.texture.height };
+                        DrawTexturePro(g_Assets.menuLogoAnim.texture, logoSrc, logoDst, Vector2{ 0.0f, 0.0f }, 0.0f, WHITE);
+                    } else {
+                        DrawTextEx(g_Assets.mainFont, "CACTUS GRID", Vector2{ 50.0f, 100.0f }, 26.0f, 1.0f, DARKGREEN);
+                    }
+
+                    auto DrawTextOutlined = [&](const char* text, Vector2 pos, float fontSize, float spacing, Color textColor, Color outlineColor = BLACK, float thickness = 1.0f) {
+                        // 4-way cross
+                        DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x - thickness, pos.y }, fontSize, spacing, outlineColor);
+                        DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x + thickness, pos.y }, fontSize, spacing, outlineColor);
+                        DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x, pos.y - thickness }, fontSize, spacing, outlineColor);
+                        DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x, pos.y + thickness }, fontSize, spacing, outlineColor);
+
+                        // Diagonals
+                        DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x - thickness, pos.y - thickness }, fontSize, spacing, outlineColor);
+                        DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x + thickness, pos.y - thickness }, fontSize, spacing, outlineColor);
+                        DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x - thickness, pos.y + thickness }, fontSize, spacing, outlineColor);
+                        DrawTextEx(g_Assets.mainFont, text, Vector2{ pos.x + thickness, pos.y + thickness }, fontSize, spacing, outlineColor);
+
+                        // Foreground text
+                        DrawTextEx(g_Assets.mainFont, text, pos, fontSize, spacing, textColor);
+                    };
+
+                    // 2. Buttons & HUD on top
+                    playButton.Draw(DARKBLUE, "PLAY");
+                    upgradesButton.Draw(DARKGREEN, "SHOP");
+                    settingsButton.Draw(DARKGRAY, "*");
+
+                    DrawTextEx(g_Assets.mainFont, TextFormat("%d", totalFlowers), Vector2{ 155.0f, 225.0f }, 15.0f, 1.0f, PINK);
                     
-                    // Buttons
-                    DrawRectangleRec(playBtn, DARKBLUE);
-                    DrawTextEx(g_Assets.mainFont, "PLAY", Vector2{ playBtn.x + 50.0f, playBtn.y + 14.0f }, 20.0f, 1.0f, WHITE);
+                    const Vector2 menuHiScorePos      = { 130.0f, 265.0f }; // move below/beside flowers as needed
+                    const float   menuHiScoreFontSize = 15.0f;
+                    const float   menuHiScoreSpacing  = 1.0f;
 
-                    DrawRectangleRec(upgradesBtn, DARKGREEN);
-                    DrawTextEx(g_Assets.mainFont, "SHOP", Vector2{ upgradesBtn.x + 48.0f, upgradesBtn.y + 14.0f }, 20.0f, 1.0f, WHITE);
-
-                    DrawRectangleRec(settingsBtn, DARKGRAY);
-                    DrawTextEx(g_Assets.mainFont, "*", Vector2{ settingsBtn.x + 10.0f, settingsBtn.y + 5.0f }, 26.0f, 1.0f, WHITE);
-
-                    // Title Header
-                    DrawTextEx(g_Assets.mainFont, "CACTUS GRID", Vector2{ 50.0f, 100.0f }, 26.0f, 1.0f, DARKGREEN);
-                    
-                    // Lifetime Flowers Balance
-                    DrawTextEx(g_Assets.mainFont, TextFormat("FLOWERS: %d", totalFlowers), Vector2{ 15.0f, 15.0f }, 15.0f, 1.0f, PINK);
-
+                    // Plain version:
+                    DrawTextOutlined(
+                        TextFormat("%d", highestScore),
+                        menuHiScorePos,
+                        menuHiScoreFontSize,
+                        menuHiScoreSpacing,
+                        BLACK, // inner text color
+                        GOLD   // border/outline color
+                    );
                     // 2. Settings Overlay (Main Menu)
                     if (showSettings) {
                         DrawRectangle(0, 0, gameWidth, gameHeight, Fade(BLACK, 0.85f));
@@ -2296,60 +2615,68 @@ int main()
                 {
                     DrawBackgroundWithOverlay(g_Assets.bgOverlayShop);
 
-                    DrawRectangleRec(backBtn, DARKGRAY);
-                    DrawTextEx(g_Assets.mainFont, "< BACK", Vector2{ backBtn.x + 8.0f, backBtn.y + 7.0f }, 14.0f, 1.0f, WHITE);
-                    DrawTextEx(g_Assets.mainFont, "UPGRADES SHOP", Vector2{ 100.0f, 20.0f }, 18.0f, 1.0f, GOLD);
-                    DrawTextEx(g_Assets.mainFont, TextFormat("FLOWERS: %d", totalFlowers), Vector2{ 120.0f, 55.0f }, 15.0f, 1.0f, PINK);
+                    shopBackButton.Draw(DARKGRAY, "<");
+                    DrawTextEx(g_Assets.mainFont, "UPGRADES", Vector2{ 107.0f, 20.0f }, 18.0f, 1.0f, BLACK);
+                    DrawTextEx(g_Assets.mainFont, TextFormat("FLOWERS: %d", totalFlowers), Vector2{ 70.0f, 60.0f }, 15.0f, 1.0f, PINK);
 
-                    auto DrawUpgradeRow = [&](Rectangle rec, const char* label, std::string val, int cost, bool maxed) {
-                        DrawRectangleRec(rec, maxed ? DARKGRAY : (totalFlowers >= cost ? DARKGREEN : GRAY));
-                        DrawRectangleLinesEx(rec, 2, WHITE);
-                        DrawTextEx(g_Assets.mainFont, label, Vector2{ rec.x + 8.0f, rec.y + 13.0f }, 12.0f, 1.0f, WHITE);
-                        
-                        DrawTextEx(g_Assets.mainFont, val.c_str(), Vector2{ rec.x + 115.0f, rec.y + 13.0f }, 12.0f, 1.0f, YELLOW);
-
-                        if (maxed) {
-                            DrawTextEx(g_Assets.mainFont, "MAX", Vector2{ rec.x + 265.0f, rec.y + 13.0f }, 12.0f, 1.0f, RED);
-                        } else {
-                            DrawTextEx(g_Assets.mainFont, TextFormat("%df", cost), Vector2{ rec.x + 250.0f, rec.y + 13.0f }, 12.0f, 1.0f, PINK);
-                        }
+                    auto DrawRow = [&](const UpgradeButton& btn, const char* label,
+                   const std::string& fromStr, const std::string& toStr, bool hasNext,
+                   int cost, bool maxed) {
+                        btn.Draw(
+                            label, fromStr, toStr, hasNext, cost, maxed, totalFlowers,
+                            g_Assets.upgradeBtnAvailableTex,
+                            g_Assets.upgradeBtnPressedTex,
+                            g_Assets.upgradeBtnLockedTex
+                        );
                     };
 
                     bool hpMax = playerUpgrades.playerHpLvl >= 8;
-                    std::string hpTxt = hpMax 
-                        ? TextFormat("%d HP", GetMaxPlayerHp(playerUpgrades.playerHpLvl))
-                        : TextFormat("%d -> %d HP", GetMaxPlayerHp(playerUpgrades.playerHpLvl), GetMaxPlayerHp(playerUpgrades.playerHpLvl + 1));
-                    DrawUpgradeRow(btnPlayerHp, "Max HP", hpTxt, GetStandardUpgradeCost(playerUpgrades.playerHpLvl), hpMax);
+                    DrawRow(
+                        btnPlayerHp, "Max HP",
+                        TextFormat("%d", GetMaxPlayerHp(playerUpgrades.playerHpLvl)),
+                        TextFormat("%d HP", GetMaxPlayerHp(playerUpgrades.playerHpLvl + 1)),
+                        !hpMax, GetStandardUpgradeCost(playerUpgrades.playerHpLvl), hpMax
+                    );
 
                     bool shieldMax = playerUpgrades.shieldLvl >= 6;
-                    std::string shieldTxt = shieldMax 
-                        ? TextFormat("%.0fs", GetShieldDuration(playerUpgrades.shieldLvl))
-                        : TextFormat("%.0fs -> %.0fs", GetShieldDuration(playerUpgrades.shieldLvl), GetShieldDuration(playerUpgrades.shieldLvl + 1));
-                    DrawUpgradeRow(btnShield, "Shield Dur.", shieldTxt, GetStandardUpgradeCost(playerUpgrades.shieldLvl), shieldMax);
+                    DrawRow(
+                        btnShield, "Shield Dur.",
+                        TextFormat("%.0fs", GetShieldDuration(playerUpgrades.shieldLvl)),
+                        TextFormat("%.0fs", GetShieldDuration(playerUpgrades.shieldLvl + 1)),
+                        !shieldMax, GetStandardUpgradeCost(playerUpgrades.shieldLvl), shieldMax
+                    );
 
                     bool mushHpMax = playerUpgrades.hpMushroomLvl >= 9;
-                    std::string mushHpTxt = mushHpMax 
-                        ? TextFormat("+%d HP", GetMushroomHpBonus(playerUpgrades.hpMushroomLvl))
-                        : TextFormat("+%d -> +%d", GetMushroomHpBonus(playerUpgrades.hpMushroomLvl), GetMushroomHpBonus(playerUpgrades.hpMushroomLvl + 1));
-                    DrawUpgradeRow(btnMushHp, "Mush HP", mushHpTxt, GetStandardUpgradeCost(playerUpgrades.hpMushroomLvl), mushHpMax);
+                    DrawRow(
+                        btnMushHp, "Mush HP",
+                        TextFormat("+%d", GetMushroomHpBonus(playerUpgrades.hpMushroomLvl)),
+                        TextFormat("+%d", GetMushroomHpBonus(playerUpgrades.hpMushroomLvl + 1)),
+                        !mushHpMax, GetStandardUpgradeCost(playerUpgrades.hpMushroomLvl), mushHpMax
+                    );
 
                     bool mushKillMax = playerUpgrades.killMushroomLvl >= 2;
-                    std::string mushKillTxt = mushKillMax 
-                        ? TextFormat("%d Cacti", GetMushroomCactusKills(playerUpgrades.killMushroomLvl))
-                        : TextFormat("%d -> %d", GetMushroomCactusKills(playerUpgrades.killMushroomLvl), GetMushroomCactusKills(playerUpgrades.killMushroomLvl + 1));
-                    DrawUpgradeRow(btnMushKill, "Mush Kills", mushKillTxt, GetKillMushroomCost(playerUpgrades.killMushroomLvl), mushKillMax);
+                    DrawRow(
+                        btnMushKill, "Mush Kills",
+                        TextFormat("%d", GetMushroomCactusKills(playerUpgrades.killMushroomLvl)),
+                        TextFormat("%d", GetMushroomCactusKills(playerUpgrades.killMushroomLvl + 1)),
+                        !mushKillMax, GetKillMushroomCost(playerUpgrades.killMushroomLvl), mushKillMax
+                    );
 
                     bool spawnMax = playerUpgrades.mushSpawnRateLvl >= 8;
-                    std::string spawnTxt = spawnMax 
-                        ? TextFormat("%d%%", GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl))
-                        : TextFormat("%d%% -> %d%%", GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl), GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl + 1));
-                    DrawUpgradeRow(btnSpawnRate, "Mush Spawn", spawnTxt, GetStandardUpgradeCost(playerUpgrades.mushSpawnRateLvl), spawnMax);
+                    DrawRow(
+                        btnSpawnRate, "Mush Spawn",
+                        TextFormat("%d%%", GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl)),
+                        TextFormat("%d%%", GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl + 1)),
+                        !spawnMax, GetStandardUpgradeCost(playerUpgrades.mushSpawnRateLvl), spawnMax
+                    );
 
                     bool knifeMax = playerUpgrades.knifeLvl >= 1;
-                    std::string knifeTxt = knifeMax ? "Knives" : "1 -> 2";
-                    DrawUpgradeRow(btnKnives, "Knives", knifeTxt, 5000, knifeMax);
-
-                    break;
+                    DrawRow(
+                        btnKnives, "Knives",
+                        "1", "2",
+                        !knifeMax, 5000, knifeMax
+                    );
+break;
                 }
 
                 case SCENE_GAME: 
@@ -2359,8 +2686,7 @@ int main()
                     DrawGameScene();
 
                     if (gameState != STATE_GAME_OVER) {
-                        DrawRectangleRec(settingsBtn, DARKGRAY);
-                        DrawTextEx(g_Assets.mainFont, "*", Vector2{ settingsBtn.x + 10.0f, settingsBtn.y + 5.0f }, 26.0f, 1.0f, WHITE);
+                        pauseButton.Draw(DARKGRAY, "*");
                     }
 
                     if (showSettings) {
