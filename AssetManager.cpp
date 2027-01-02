@@ -96,7 +96,44 @@ static void UnloadMushroomVisualSet(MushroomVisualSet& set) {
     SafeUnload(set.deadDownRightOnKnife);
 }
 
+static void LoadGameSounds() {
+    // Order must match SoundId
+    const char* paths[] = {
+        "Assets/Sound/Click.mp3",
+        "Assets/Sound/Move.mp3",
+        "Assets/Sound/Dash.mp3",
+        "Assets/Sound/knife throw.mp3",
+        "Assets/Sound/hit1.mp3",
+        "Assets/Sound/hit2.mp3",
+        "Assets/Sound/Cact_death1.mp3",
+        "Assets/Sound/Cact_death2.mp3",
+        "Assets/Sound/Hp.mp3",
+        "Assets/Sound/Shield.mp3",
+        "Assets/Sound/kill.mp3",
+        "Assets/Sound/xp.mp3",
+        "Assets/Sound/streak.mp3",
+        "Assets/Sound/Fall.mp3",
+        "Assets/Sound/take damage.mp3",
+        "Assets/Sound/Death.mp3"
+    };
+    static_assert(sizeof(paths) / sizeof(paths[0]) == SND_COUNT, "Every SoundId needs a file");
+
+    for (int i = 0; i < SND_COUNT; i++) {
+        if (FileExists(paths[i])) {
+            g_Assets.sounds[i] = LoadSound(paths[i]);
+        } else {
+            TraceLog(LOG_WARNING, "Missing sound: %s", paths[i]);
+        }
+    }
+}
+
+void PlayGameSound(SoundId id) {
+    if (IsSoundValid(g_Assets.sounds[id])) PlaySound(g_Assets.sounds[id]);
+}
+
 void LoadAllGameAssets() {
+    LoadGameSounds();
+
     // 1. Background
     g_Assets.bgMain = LoadTexture("Assets/Screens/Base_Background.png");
     SetTextureFilter(g_Assets.bgMain, TEXTURE_FILTER_POINT);
@@ -530,6 +567,11 @@ void SetPlayerAnimationState(PlayerAnimState newState, float duration) {
 
     // Unload all loaded textures...
 void UnloadAllGameAssets() {
+    for (Sound& sound : g_Assets.sounds) {
+        if (IsSoundValid(sound)) UnloadSound(sound);
+        sound = {};
+    }
+
 
     UnloadTexture(g_Assets.bgMain);
     for (int i = 0; i < 3; i++) {

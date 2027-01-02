@@ -45,7 +45,30 @@ struct KnifeCellVisualSet {
     AnimatedSprite hitDownRightOnKnife;
 };
 
+enum SoundId {
+    SND_CLICK,
+    SND_MOVE,
+    SND_DASH,
+    SND_KNIFE_THROW,
+    SND_KNIFE_HIT,
+    SND_MELEE_HIT,
+    SND_CACTUS_DEATH_1,
+    SND_CACTUS_DEATH_2,
+    SND_MUSH_HP,
+    SND_MUSH_SHIELD,
+    SND_MUSH_KILL,
+    SND_FLOWER_BONUS,
+    SND_STREAK,
+    SND_FALL,
+    SND_TAKE_DAMAGE,
+    SND_DEATH,
+    SND_COUNT
+};
+
 struct GameAssets {
+    // Audio (indexed by SoundId)
+    Sound sounds[SND_COUNT] = {};
+
     // Backgrounds & Screens
     Texture2D bgMain;
     
@@ -163,3 +186,4 @@ void LoadAllGameAssets();
 void UnloadAllGameAssets();
 void UpdateAssetAnimations(float dt);
 void SetPlayerAnimationState(PlayerAnimState newState, float duration = 0.0f);
+void PlayGameSound(SoundId id);

@@ -2,7 +2,11 @@
 #include "raylib.h"
 #include <fstream>
 #include <cmath>
+#include <cstring>
 #include <algorithm>
+
+// save.data from before control modes existed: everything except the last slot
+static const int SAVE_SIZE_WITHOUT_CONTROL_MODE = STORAGE_POS_CONTROL_MODE * sizeof(int);
 
 void SaveStorageValue(int position, int value) {
     std::ofstream outFile("save.data", std::ios::binary | std::ios::in | std::ios::out);
@@ -23,10 +27,22 @@ int LoadStorageValue(int position) {
     return inFile.gcount() > 0 ? value : 0;
 }
 
+ControlMode LoadControlMode() {
+    int mode = LoadStorageValue(STORAGE_POS_CONTROL_MODE);
+    if (mode == CONTROL_TOUCH || mode == CONTROL_SWIPE) return (ControlMode)mode;
+    return CONTROL_KEYS;
+}
+
+void SaveControlMode(ControlMode mode) {
+    SaveStorageValue(STORAGE_POS_CONTROL_MODE, mode);
+}
+
 void SaveGameData(int highestScore, const PlayerUpgrades& upgrades) {
     SaveData data;
     data.highestScore = highestScore;
+    data.totalFlowers = LoadStorageValue(STORAGE_POS_FLOWERS); // Keep the flowers already on disk
     data.upgrades = upgrades;
+    data.controlMode = LoadControlMode(); // Keep the control mode already on disk
     SaveFileData("save.data", &data, sizeof(SaveData));
 }
 
@@ -35,10 +51,11 @@ void LoadGameData(int& highestScore, PlayerUpgrades& upgrades) {
         int bytesRead = 0;
         unsigned char* fileData = LoadFileData("save.data", &bytesRead);
 
-        if (fileData != NULL && bytesRead == sizeof(SaveData)) {
-            SaveData* loadedData = (SaveData*)fileData;
-            highestScore = loadedData->highestScore;
-            upgrades = loadedData->upgrades;
+        if (fileData != NULL && bytesRead >= SAVE_SIZE_WITHOUT_CONTROL_MODE) {
+            SaveData loadedData;
+            std::memcpy(&loadedData, fileData, std::min((size_t)bytesRead, sizeof(SaveData)));
+            highestScore = loadedData.highestScore;
+            upgrades = loadedData.upgrades;
         }
 
         UnloadFileData(fileData);
@@ -64,36 +81,8 @@ int GetStandardUpgradeCost(int currentLvl) {
     return MakePriceBeautiful(rawCost);
 }
 
-float GetShieldDuration(int lvl) {
-    const float durations[] = { 2.0f, 2.5f, 3.0f, 3.5f, 4.5f, 5.0f };
-    return durations[std::min(lvl, 5)];
-}
-
-int GetMaxPlayerHp(int lvl) {
-    const int hpValues[] = { 3, 4, 5, 6, 7, 8 };
-    return hpValues[std::min(lvl, 5)];
-}
-
-int GetMushroomHpBonus(int lvl) {
-    const int hpBonus[] = { 1, 2, 3 };
-    return hpBonus[std::min(lvl, 2)];
-}
-
-int GetMushroomCactusKills(int lvl) {
-    return std::min(lvl + 1, 3);
-}
-
-float GetMushroomSpawnChance(int lvl) {
-    const float chances[] = { 2.0f, 2.5f, 3.0f, 3.5f, 4.5f, 5.0f };
-    return chances[std::min(lvl, 5)];
-}
-
 int GetKillMushroomCost(int lvl) {
     if (lvl == 0) return 4000;
     if (lvl == 1) return 12000;
     return 0;
-}
-
-bool IsShieldActive(float shieldEndTime) {
-    return GetTime() < shieldEndTime;
 }

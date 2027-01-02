@@ -1,7 +1,6 @@
 #ifndef TYPES_HPP
 #define TYPES_HPP
 
-#include "raylib.h"
 #include <cmath>
 #include <cstdlib>
 
@@ -25,7 +24,8 @@ enum MushroomType {
 // Storage Keys & Positions
 typedef enum {
     STORAGE_POS_HISCORE = 0,
-    STORAGE_POS_FLOWERS = 1
+    STORAGE_POS_FLOWERS = 1,
+    STORAGE_POS_CONTROL_MODE = 8
 } StoragePosition;
 
 enum StorageKey {
@@ -50,9 +50,11 @@ enum AppScene {
     SCENE_UPGRADES
 };
 
-enum ControlScheme {
-    CONTROL_KEYBOARD,
-    CONTROL_MOUSE
+// Saved as a number. 0 must stay the default: it is what an older save.data reads as.
+enum ControlMode {
+    CONTROL_KEYS  = 0,
+    CONTROL_TOUCH = 1,
+    CONTROL_SWIPE = 2
 };
 
 // Entity Data Structures
@@ -66,7 +68,6 @@ struct Mushroom {
 };
 
 struct PlayerUpgrades {
-    int highScore = 0;
     int shieldLvl = 0;
     int hpMushroomLvl = 0;
     int killMushroomLvl = 0;
@@ -75,10 +76,16 @@ struct PlayerUpgrades {
     int knifeLvl = 0;
 };
 
+// Layout of save.data. Field order is the file format: totalFlowers must stay
+// at STORAGE_POS_FLOWERS, because main.cpp also writes that slot directly.
+// Add new fields at the end, so older and shorter files still load.
 struct SaveData {
     int highestScore = 0;
+    int totalFlowers = 0;
     PlayerUpgrades upgrades;
+    int controlMode = CONTROL_KEYS; // At STORAGE_POS_CONTROL_MODE
 };
+static_assert(sizeof(SaveData) == (STORAGE_POS_CONTROL_MODE + 1) * sizeof(int), "controlMode must be the last slot");
 
 struct GameContext {
     Position hero = {1, 1};

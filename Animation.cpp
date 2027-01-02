@@ -1,4 +1,5 @@
 #include "Animation.hpp"
+#include <algorithm>
 
 void AnimatedSprite::LoadGif(const char* filePath, int delay) {
     frameDelay = delay;

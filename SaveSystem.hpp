@@ -10,14 +10,11 @@ int LoadStorageValue(int position);
 void SaveGameData(int highestScore, const PlayerUpgrades& upgrades);
 void LoadGameData(int& highestScore, PlayerUpgrades& upgrades);
 
-// Upgrades progression stats scaling
+ControlMode LoadControlMode();
+void SaveControlMode(ControlMode mode);
+
+// Shop prices
 int GetStandardUpgradeCost(int currentLvl);
-float GetShieldDuration(int lvl);
-int GetMaxPlayerHp(int lvl);
-int GetMushroomHpBonus(int lvl);
-int GetMushroomCactusKills(int lvl);
-float GetMushroomSpawnChance(int lvl);
 int GetKillMushroomCost(int lvl);
-bool IsShieldActive(float shieldEndTime);
 
 #endif // SAVE_SYSTEM_HPP

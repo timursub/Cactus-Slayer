@@ -9,6 +9,8 @@
 #include "AssetManager.hpp"
 #include "Types.hpp"
 #include "SaveSystem.hpp"
+#include "GameRules.hpp"
+#include "SwipeGesture.hpp"
 #include "Cactus.hpp"
 #include "Mushroom.hpp"
 #include "Knife.hpp"
@@ -74,66 +76,17 @@ float GetNextPositionStep(float current, float target, float maxDelta) {
     return target;
 }
 
+// Starts a new run: the rules reset the board, this clears the leftover animations
 void ResetGame(GameContext& ctx, const PlayerUpgrades& upgrades) {
-    ctx.hero = {1, 1};
-    ctx.score = 0;
-    ctx.flowers = 0;
-    ctx.hp = GetMaxPlayerHp(upgrades.playerHpLvl);
-    ctx.shieldEndTime = 0.0f;
-    ctx.state = STATE_PLAYING;
-    ctx.consecutiveEmptyMoves = 0;
+    StartGame(ctx, upgrades);
 
-
-    
-
-    cactuses.clear();
     dyingCactuses.clear();
     growingCactuses.clear();
-    mushrooms.clear();
     growingMushrooms.clear();
     dyingMushrooms.clear();
     knifeHitEffects.clear();
-    droppedKnives.clear();
 
-    ctx.dashCharges = 3;
-    ctx.maxKnives = (upgrades.knifeLvl > 0) ? 2 : 1;
-    ctx.availableKnives = ctx.maxKnives;
-
-    // Reset Streak & Grace State
-    ctx.streakKills = 0;
-    ctx.streakMultiplier = 1.0f;
-    ctx.isStreakActive = false;
-    ctx.streakTimeRemaining = 0.0f;
-    ctx.maxGraceCapacity = 1;
-    ctx.currentGraceCharges = ctx.maxGraceCapacity;
-
-    
-
-    // Reset Wave Trackers
-    ctx.totalCactiKilled = 0;
-    ctx.cycleCount = 0;
-    ctx.movesToCactusRespawn = 0;
-    ctx.pendingCactusRespawn = false;
-    ctx.movesSinceLastCactusKill = 0;
-
-    // Randomly pick cell01.png (0), cell02.png (1), or cell03.png (2) for each of the 9 cells
-    for (int r = 0; r < 3; r++) {
-        for (int c = 0; c < 3; c++) {
-            ctx.cellVariants[r][c] = rand() % 3;
-        }
-    }
-
-    SpawnCactus(ctx.hero);
-    if (!cactuses.empty()) {
-        Position firstCactus = cactuses.back();
-        int knivesOnCell = 0;
-        for (const auto& k : droppedKnives) {
-            if (k.pos.x == firstCactus.x && k.pos.y == firstCactus.y) {
-                knivesOnCell++;
-            }
-        }
-        growingCactuses.push_back({ firstCactus, 0.6f, 0, 0, knivesOnCell });
-    }
+    growingCactuses.push_back({ cactuses.back(), 0.6f, 0, 0, 0 });
 }
 
 
@@ -151,6 +104,7 @@ struct TextureButton {
     void TriggerPress(bool actionAfter = false) {
         pressTimer = pressDuration;
         pendingAction = actionAfter;
+        PlayGameSound(SND_CLICK);
     }
 
     // Returns true once when the press animation finishes
@@ -205,6 +159,7 @@ struct UpgradeButton {
 
     void TriggerPress() {
         pressTimer = pressDuration;
+        PlayGameSound(SND_CLICK);
     }
 
     void Update(float dt) {
@@ -307,7 +262,9 @@ int main()
     };
 
     InitWindow(540, 960, "Cactus Grid - Pixel Edition");
+    SetExitKey(KEY_NULL); // ESC pauses the game; raylib would otherwise close the window
     SetTargetFPS(60);
+    InitAudioDevice(); // Must come before LoadAllGameAssets so the sounds can load
 
     LoadAllGameAssets(); // Replaces all individual LoadTexture calls
         
@@ -318,39 +275,23 @@ int main()
 
    
 
-    // Hero initial position (Center)
-    Position hero = {1, 1};
-    int score = 0;
-    int flowers = 0;
-    int hp = 5;
-    int dashCharges = 0;
-    int movesToCactusRespawn = 0;
-    int maxKnives = 1;        
-    int availableKnives = 1;  
-    const int MAX_DASH_CHARGES = 3; // Max dash charges
-    GameState gameState = STATE_PLAYING;
+    // All run state lives in gameCtx. These are short names for the parts drawn below.
+    GameContext gameCtx;
+    Position& hero = gameCtx.hero;
+    int& score = gameCtx.score;
+    int& flowers = gameCtx.flowers;
+    int& hp = gameCtx.hp;
+    int& dashCharges = gameCtx.dashCharges;
+    int& maxKnives = gameCtx.maxKnives;
+    int& availableKnives = gameCtx.availableKnives;
+    GameState& gameState = gameCtx.state;
+
     bool isDying = false;
     float deathScreenTimer = 0.0f;
     float logoFreezeTimer = 0.0f;
     const float logoFreezeDuration = 1.5f;
     bool logoIsFrozen = false;
     const float deathScreenDelay = 1.0f;
-    float shieldEndTime = 0; 
-    //chack if we need new cactus
-    bool pendingCactusRespawn = false; 
-    //cahck if we need new mushroom
-    int movesSinceLastCactusKill = 0;
-
-    //Kill streak variables
-    int streakKills = 0;
-    float streakMultiplier = 1.0f;
-    bool isStreakActive = false;
-    float streakTimeRemaining = 5.0f;
-
-    int maxGraceCapacity = 1;     // Upgradable in shop (1, 2, 3...)
-    int currentGraceCharges = 1;   // Remaining grace steps in current run
-    int cellVariants[3][3] = { {0} };
-
     // Persistent Saved Data
     int totalFlowers = LoadStorageValue(STORAGE_POS_FLOWERS);
 
@@ -368,10 +309,13 @@ int main()
     // App State Flags
     AppScene currentScene = SCENE_MAIN_MENU;
     float volume = 0.8f;
+    bool isDraggingVolume = false;
+    SetMasterVolume(volume);
     bool isPaused = false;
     bool showSettings = false;
+    ControlMode controlMode = LoadControlMode();
+    SwipeGesture swipe;
 
-    GameContext gameCtx;
 /*
     playerUpgrades.playerHpLvl     = 5; // 8 Max HP
     playerUpgrades.shieldLvl       = 5; // 7s Shield
@@ -381,70 +325,6 @@ int main()
     playerUpgrades.knifeLvl        = 1; // 2 Knives Enabled
     totalFlowers                   = 99999; // Infinite Flowers
 */
-    // Add this right after initializing your local variables in main()
-    auto SyncVarsFromContext = [&]() {
-        hero = gameCtx.hero;
-        score = gameCtx.score;
-        flowers = gameCtx.flowers;
-        hp = gameCtx.hp;
-        dashCharges = gameCtx.dashCharges;
-        availableKnives = gameCtx.availableKnives;
-        maxKnives = gameCtx.maxKnives;
-        shieldEndTime = gameCtx.shieldEndTime;
-        gameState = gameCtx.state;
-        movesSinceLastCactusKill = gameCtx.movesSinceLastCactusKill;
-        isDying = false;
-        deathScreenTimer = 0.0f;
-
-        streakKills = gameCtx.streakKills;
-        streakMultiplier = gameCtx.streakMultiplier;
-        isStreakActive = gameCtx.isStreakActive;
-        streakTimeRemaining = gameCtx.streakTimeRemaining;
-        currentGraceCharges = gameCtx.currentGraceCharges;
-        maxGraceCapacity = gameCtx.maxGraceCapacity;
-        
-
-        movesToCactusRespawn = gameCtx.movesToCactusRespawn;
-        pendingCactusRespawn = gameCtx.pendingCactusRespawn;
-        movesSinceLastCactusKill = gameCtx.movesSinceLastCactusKill;
-
-        for (int r = 0; r < 3; r++) {
-            for (int c = 0; c < 3; c++) {
-                cellVariants[r][c] = gameCtx.cellVariants[r][c];
-            }
-        }
-    };
-
-    auto SyncContextFromVars = [&]() {
-        gameCtx.hero = hero;
-        gameCtx.score = score;
-        gameCtx.flowers = flowers;
-        gameCtx.hp = hp;
-        gameCtx.dashCharges = dashCharges;
-        gameCtx.availableKnives = availableKnives;
-        gameCtx.maxKnives = maxKnives;
-        gameCtx.shieldEndTime = shieldEndTime;
-        gameCtx.state = gameState;
-        gameCtx.movesSinceLastCactusKill = movesSinceLastCactusKill;
-
-        gameCtx.streakKills = streakKills;
-        gameCtx.streakMultiplier = streakMultiplier;
-        gameCtx.isStreakActive = isStreakActive;
-        gameCtx.streakTimeRemaining = streakTimeRemaining;
-        gameCtx.currentGraceCharges = currentGraceCharges;
-        gameCtx.maxGraceCapacity = maxGraceCapacity;
-
-        gameCtx.movesToCactusRespawn = movesToCactusRespawn;
-        gameCtx.pendingCactusRespawn = pendingCactusRespawn;
-        gameCtx.movesSinceLastCactusKill = movesSinceLastCactusKill;
-
-        for (int r = 0; r < 3; r++) {
-            for (int c = 0; c < 3; c++) {
-                gameCtx.cellVariants[r][c] = cellVariants[r][c];
-            }
-        }
-    };
-
     auto ResetDyingCactusSprite = [&](CactusAnimState state, bool hadKnife) {
         switch (state) {
             case CACTUS_DEAD_NORMAL:
@@ -476,48 +356,12 @@ int main()
         if (delay <= 0.0f) {
             ResetDyingCactusSprite(state, hadKnife);
         }
+        PlayGameSound((rand() % 2 == 0) ? SND_CACTUS_DEATH_1 : SND_CACTUS_DEATH_2);
         int resolvedKnives = (knifeCount >= 0) ? knifeCount : (hadKnife ? 1 : 0);
         dyingCactuses.push_back({ pos, state, hadKnife, resolvedKnives, 0.35f, delay });
     };
 
     
-
-    auto HasDroppedKnifeAt = [&](Position pos) -> bool {
-        for (const auto& k : droppedKnives) {
-            if (k.pos.x == pos.x && k.pos.y == pos.y) return true;
-        }
-        return false;
-    };
-
-    auto CountDroppedKnivesAt = [&](Position pos) -> int {
-        int count = 0;
-        for (const auto& k : droppedKnives) {
-            if (k.pos.x == pos.x && k.pos.y == pos.y) count++;
-        }
-        return count;
-    };
-
-    auto TryDropKnifeAt = [&](Position pos) {
-        if (pos.x < 0 || pos.x > 2 || pos.y < 0 || pos.y > 2) return;
-        if (CountDroppedKnivesAt(pos) < 2) {
-            droppedKnives.push_back({ pos });
-        }
-    };
-
-    auto SpawnCactusWithGrow = [&](Position avoidHero) {
-        size_t before = cactuses.size();
-        SpawnCactus(avoidHero);
-        if (cactuses.size() > before) {
-            Position spawned = cactuses.back();
-            int knivesOnCell = CountDroppedKnivesAt(spawned);
-            growingCactuses.erase(
-                std::remove_if(growingCactuses.begin(), growingCactuses.end(),
-                    [&](const GrowingCactus& gc) { return gc.pos.x == spawned.x && gc.pos.y == spawned.y; }),
-                growingCactuses.end()
-            );
-            growingCactuses.push_back({ spawned, 0.45f, 0, 0, knivesOnCell });
-        }
-    };
 
     auto GetMushroomVisualSet = [&](MushroomType type) -> MushroomVisualSet& {
         if (type == MSH_HP) return g_Assets.mushHp;
@@ -561,24 +405,116 @@ int main()
         dyingMushrooms.push_back({ pos, type, state, hadKnife, resolvedKnives, 0.35f, delay });
     };
 
-    auto SpawnMushroomWithGrow = [&](Position avoidHero) {
-        size_t before = mushrooms.size();
-        SpawnMushroom(avoidHero);
-        if (mushrooms.size() > before) {
-            const auto& spawned = mushrooms.back();
-            MushroomVisualSet& set = GetMushroomVisualSet(spawned.type);
-            int knivesOnCell = CountDroppedKnivesAt(spawned.pos);
+    // A knife flying along dir hits from the opposite side
+    auto GetKnifeHitState = [](Position dir) {
+        if (dir.x > 0 && dir.y < 0) return CACTUS_DEAD_KNIFE_DOWN_LEFT;
+        if (dir.x < 0 && dir.y < 0) return CACTUS_DEAD_KNIFE_DOWN_RIGHT;
+        if (dir.x < 0 && dir.y > 0) return CACTUS_DEAD_KNIFE_TOP_RIGHT;
+        return CACTUS_DEAD_KNIFE_TOP_LEFT;
+    };
 
-            if (knivesOnCell >= 2 && set.growTwoKnives.texture.id > 0) {
-                set.growTwoKnives.Reset();
-            } else if (knivesOnCell == 1 && set.growOneKnife.texture.id > 0) {
-                set.growOneKnife.Reset();
-            } else if (set.grow.texture.id > 0) {
-                set.grow.Reset();
+    // Plays the animations and sounds for everything the rules say happened this frame
+    auto PlayEvents = [&](const GameEvents& events) {
+        const float knifeDelay = 2.0f / 60.0f;
+
+        for (const GameEvent& e : events) {
+            bool hadKnife = (e.knivesOnCell > 0);
+
+            switch (e.type) {
+                case EVENT_CACTUS_KILLED: {
+                    bool byKnife = (e.dir.x != 0);
+                    if (byKnife) PlayGameSound(SND_KNIFE_HIT);
+                    SpawnDyingCactus(e.pos, byKnife ? GetKnifeHitState(e.dir) : CACTUS_DEAD_NORMAL,
+                                     hadKnife, byKnife ? knifeDelay : 0.0f, e.knivesOnCell);
+                    break;
+                }
+                case EVENT_CACTUS_SPAWNED:
+                    growingCactuses.erase(
+                        std::remove_if(growingCactuses.begin(), growingCactuses.end(),
+                            [&](const GrowingCactus& gc) { return gc.pos == e.pos; }),
+                        growingCactuses.end()
+                    );
+                    growingCactuses.push_back({ e.pos, 0.45f, 0, 0, e.knivesOnCell });
+                    break;
+
+                case EVENT_MUSHROOM_SPAWNED: {
+                    MushroomVisualSet& set = GetMushroomVisualSet(e.mushroom);
+                    if (e.knivesOnCell >= 2 && set.growTwoKnives.texture.id > 0) {
+                        set.growTwoKnives.Reset();
+                    } else if (e.knivesOnCell == 1 && set.growOneKnife.texture.id > 0) {
+                        set.growOneKnife.Reset();
+                    } else if (set.grow.texture.id > 0) {
+                        set.grow.Reset();
+                    }
+                    growingMushrooms.push_back({ e.pos, e.mushroom, 0.45f });
+                    break;
+                }
+                case EVENT_MUSHROOM_PICKED:
+                    if (e.mushroom == MSH_HP)          PlayGameSound(SND_MUSH_HP);
+                    else if (e.mushroom == MSH_SHIELD) PlayGameSound(SND_MUSH_SHIELD);
+                    else                               PlayGameSound(SND_MUSH_KILL);
+                    break;
+
+                case EVENT_MUSHROOM_HIT:
+                    PlayGameSound(SND_KNIFE_HIT);
+                    SpawnDyingMushroom(e.pos, e.mushroom, GetKnifeHitState(e.dir), hadKnife, knifeDelay, e.knivesOnCell);
+                    break;
+
+                case EVENT_KNIFE_LANDED:
+                    knifeHitEffects.push_back({ e.pos, GetKnifeHitState(e.dir), hadKnife, 0.35f, knifeDelay, 0, 0 });
+                    break;
+
+                case EVENT_HERO_ATTACKED:
+                    if (e.dir.x != 0) {
+                        g_Assets.playerAttackSide.Reset();
+                        SetPlayerAnimationState(e.dir.x > 0 ? PLAYER_ANIM_ATTACK_RIGHT : PLAYER_ANIM_ATTACK_LEFT, 0.25f);
+                    } else if (e.dir.y < 0) {
+                        g_Assets.playerAttackUp.Reset();
+                        SetPlayerAnimationState(PLAYER_ANIM_ATTACK_UP, 0.25f);
+                    } else if (e.dir.y > 0) {
+                        g_Assets.playerAttackDown.Reset();
+                        SetPlayerAnimationState(PLAYER_ANIM_ATTACK_DOWN, 0.25f);
+                    }
+                    break;
+
+                case EVENT_HERO_FELL:
+                    PlayGameSound(SND_FALL);
+                    g_Assets.playerFall.Reset();
+                    SetPlayerAnimationState(PLAYER_ANIM_FALL, 0.50f);
+                    break;
+
+                case EVENT_HERO_HURT:
+                    PlayGameSound(SND_TAKE_DAMAGE);
+                    if (e.flinch) {
+                        g_Assets.playerTakeDamage.Reset();
+                        SetPlayerAnimationState(PLAYER_ANIM_TAKE_DAMAGE, 0.30f);
+                    }
+                    break;
+
+                case EVENT_STREAK_STARTED:
+                    PlayGameSound(SND_STREAK);
+                    break;
+
+                case EVENT_FLOWERS_HEALED:
+                    PlayGameSound(SND_FLOWER_BONUS);
+                    break;
             }
-
-            growingMushrooms.push_back({ spawned.pos, spawned.type, 0.45f });
         }
+    };
+
+    // Turns the hero towards dir: run or dash animation
+    auto PlayMoveAnimation = [&](Position dir, bool isDash) {
+        if (isDash) {
+            if (dir.x != 0)     g_Assets.playerDashSide.Reset();
+            else if (dir.y < 0) g_Assets.playerDashUp.Reset();
+            else                g_Assets.playerDashDown.Reset();
+        }
+        PlayerAnimState anim;
+        if (dir.x > 0)      anim = isDash ? PLAYER_ANIM_DASH_RIGHT : PLAYER_ANIM_MOVE_RIGHT;
+        else if (dir.x < 0) anim = isDash ? PLAYER_ANIM_DASH_LEFT  : PLAYER_ANIM_MOVE_LEFT;
+        else if (dir.y < 0) anim = isDash ? PLAYER_ANIM_DASH_UP    : PLAYER_ANIM_MOVE_UP;
+        else                anim = isDash ? PLAYER_ANIM_DASH_DOWN  : PLAYER_ANIM_MOVE_DOWN;
+        SetPlayerAnimationState(anim, isDash ? 0.35f : 0.25f);
     };
 
     // UI Buttons & Layout Rectangles
@@ -622,8 +558,12 @@ int main()
     Rectangle pauseSettingsBtn = { 100, 280, 160, 45 };
     Rectangle exitBtn = { 100, 340, 160, 45 };
 
-    Rectangle kbBtn = { 50, 200, 120, 40 };
-    Rectangle msBtn = { 190, 200, 120, 40 };
+    // Settings: one circle per control mode, only one can be selected
+    const struct { ControlMode mode; const char* label; Vector2 center; } controlRadios[] = {
+        { CONTROL_SWIPE, "Swipe", {  80, 180 } },
+        { CONTROL_TOUCH, "Touch", { 180, 180 } },
+        { CONTROL_KEYS,  "Keys",  { 280, 180 } }
+    };
     Rectangle volBar = { 50, 310, 260, 20 };          // Universal back button
 
     // Shop UI Button Layouts
@@ -640,7 +580,6 @@ int main()
     
     // Spawn first Cactus
     ResetGame(gameCtx, playerUpgrades);
-    SyncVarsFromContext();
     isDying = false;
     deathScreenTimer = 0.0f;
     g_Assets.playerDeath.Reset();
@@ -650,6 +589,45 @@ int main()
     
     Vector2 rawMouse = { 0 };
     Vector2 mousePoint = { 0 };
+
+    // Grab the bar, then follow the mouse until release so 0% and 100% are easy to reach
+    auto UpdateVolumeSlider = [&]() {
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mousePoint, volBar)) {
+            isDraggingVolume = true;
+        }
+        if (!isDraggingVolume) return;
+
+        volume = std::clamp((mousePoint.x - volBar.x) / volBar.width, 0.0f, 1.0f);
+        SetMasterVolume(volume);
+
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+            isDraggingVolume = false;
+            PlayGameSound(SND_CLICK); // Lets the player hear the new level
+        }
+    };
+
+    auto UpdateControlRadios = [&]() {
+        if (!IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) return;
+        for (const auto& radio : controlRadios) {
+            Rectangle hitArea = { radio.center.x - 45, radio.center.y - 25, 90, 75 }; // Circle and label
+            if (radio.mode != controlMode && CheckCollisionPointRec(mousePoint, hitArea)) {
+                controlMode = radio.mode;
+                SaveControlMode(controlMode);
+                PlayGameSound(SND_CLICK);
+            }
+        }
+    };
+
+    auto DrawControlRadios = [&]() {
+        for (const auto& radio : controlRadios) {
+            DrawCircleV(radio.center, 14, WHITE);
+            DrawCircleV(radio.center, 11, BLACK);
+            if (radio.mode == controlMode) DrawCircleV(radio.center, 7, BLUE);
+
+            Vector2 size = MeasureTextEx(g_Assets.mainFont, radio.label, 14.0f, 1.0f);
+            DrawTextEx(g_Assets.mainFont, radio.label, Vector2{ radio.center.x - size.x / 2, radio.center.y + 26 }, 14.0f, 1.0f, WHITE);
+        }
+    };
 
     // Lambda to draw base background + optional grid cells + active scene overlay layer
     auto DrawBackgroundWithOverlay = [&](Texture2D overlayTex, bool drawCells = false) {
@@ -671,7 +649,7 @@ int main()
                         CELL_W,
                         CELL_H
                     };
-                    int variant = cellVariants[r][c];
+                    int variant = gameCtx.cellVariants[r][c];
                     if (variant < 0 || variant > 2) variant = 0;
 
                     Texture2D cellTex = g_Assets.cellTextures[variant];
@@ -706,6 +684,11 @@ int main()
     {
         float dt = GetFrameTime();
 
+        // The shield ends at a wall-clock time, so push it back by the time spent paused
+        if (currentScene == SCENE_GAME && (isPaused || showSettings)) {
+            gameCtx.shieldEndTime += dt;
+        }
+
         // Update animation frame timers every frame
         UpdateAssetAnimations(dt);
 
@@ -715,7 +698,6 @@ int main()
         }
         if (playButton.Update(dt)) {
             ResetGame(gameCtx, playerUpgrades);
-            SyncVarsFromContext();
             isDying = false;
             deathScreenTimer = 0.0f;
             g_Assets.playerDeath.Reset();
@@ -927,6 +909,8 @@ int main()
             rawMouse.y * ((float)gameHeight / GetScreenHeight())
         };
 
+        bool swipeIsLive = false; // Set below only while the hero can act in Swipe mode
+
         switch (currentScene) 
         {
             case SCENE_MAIN_MENU: 
@@ -952,14 +936,12 @@ int main()
                 // 1. If Settings is open over Main Menu, handle Settings input ONLY
                 if (showSettings) {
                     if (CheckCollisionPointRec(mousePoint, backBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        PlayGameSound(SND_CLICK);
                         showSettings = false; // Close settings overlay
                     }
                     
-                    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mousePoint, volBar)) {
-                        volume = (mousePoint.x - volBar.x) / volBar.width;
-                        if (volume < 0.0f) volume = 0.0f;
-                        if (volume > 1.0f) volume = 1.0f;
-                    }
+                    UpdateVolumeSlider();
+                    UpdateControlRadios();
                 } 
                 // 2. Base Main Menu buttons (ONLY active when Settings is closed)
                 else {
@@ -987,7 +969,7 @@ int main()
                     // Shield Upgrade Click
                 if (CheckCollisionPointRec(mousePoint, btnShield.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = GetStandardUpgradeCost(playerUpgrades.shieldLvl);
-                    if (playerUpgrades.shieldLvl < 5 && totalFlowers >= cost) {
+                    if (playerUpgrades.shieldLvl < MAX_STANDARD_LVL && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.shieldLvl++;
                         btnShield.TriggerPress();
@@ -999,7 +981,7 @@ int main()
                 // Max HP Upgrade Click
                 if (CheckCollisionPointRec(mousePoint, btnPlayerHp.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = GetStandardUpgradeCost(playerUpgrades.playerHpLvl);
-                    if (playerUpgrades.playerHpLvl < 5 && totalFlowers >= cost) {
+                    if (playerUpgrades.playerHpLvl < MAX_STANDARD_LVL && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.playerHpLvl++;
                         btnPlayerHp.TriggerPress();
@@ -1011,7 +993,7 @@ int main()
                 // Mushroom HP Upgrade Click
                 if (CheckCollisionPointRec(mousePoint, btnMushHp.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = GetStandardUpgradeCost(playerUpgrades.hpMushroomLvl);
-                    if (playerUpgrades.hpMushroomLvl < 2 && totalFlowers >= cost) {
+                    if (playerUpgrades.hpMushroomLvl < MAX_MUSH_HP_LVL && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.hpMushroomLvl++;
                         btnMushHp.TriggerPress();
@@ -1023,7 +1005,7 @@ int main()
                 // Mushroom Cactus Kill Upgrade Click
                 if (CheckCollisionPointRec(mousePoint, btnMushKill.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = GetKillMushroomCost(playerUpgrades.killMushroomLvl);
-                    if (playerUpgrades.killMushroomLvl < 2 && totalFlowers >= cost) {
+                    if (playerUpgrades.killMushroomLvl < MAX_MUSH_KILL_LVL && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.killMushroomLvl++;
                         btnMushKill.TriggerPress();
@@ -1035,7 +1017,7 @@ int main()
                 // Spawn Rate Upgrade Click
                 if (CheckCollisionPointRec(mousePoint, btnSpawnRate.bounds) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                     int cost = GetStandardUpgradeCost(playerUpgrades.mushSpawnRateLvl);
-                    if (playerUpgrades.mushSpawnRateLvl < 5 && totalFlowers >= cost) {
+                    if (playerUpgrades.mushSpawnRateLvl < MAX_STANDARD_LVL && totalFlowers >= cost) {
                         totalFlowers -= cost;
                         playerUpgrades.mushSpawnRateLvl++;
                         btnSpawnRate.TriggerPress();
@@ -1063,23 +1045,24 @@ int main()
                 // 1. SETTINGS OVERLAY INPUTS (Highest Priority - opens over pause)
                 if (showSettings) {
                     if (CheckCollisionPointRec(mousePoint, backBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        PlayGameSound(SND_CLICK);
                         showSettings = false; // Closes settings overlay, returning focus to Pause menu
                     }
-                    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mousePoint, volBar)) {
-                        volume = (mousePoint.x - volBar.x) / volBar.width;
-                        if (volume < 0.0f) volume = 0.0f;
-                        if (volume > 1.0f) volume = 1.0f;
-                    }
+                    UpdateVolumeSlider();
+                    UpdateControlRadios();
                 }
                 // 2. PAUSE OVERLAY INPUTS
                 else if (isPaused) {
                     if (CheckCollisionPointRec(mousePoint, proceedBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        PlayGameSound(SND_CLICK);
                         isPaused = false; // Resumes gameplay
                     }
                     if (CheckCollisionPointRec(mousePoint, pauseSettingsBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        PlayGameSound(SND_CLICK);
                         showSettings = true; // Opens settings overlay on top of pause
                     }
                     if (CheckCollisionPointRec(mousePoint, exitBtn) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        PlayGameSound(SND_CLICK);
                         isPaused = false;
                         isDying = false;
                         deathScreenTimer = 0.0f;
@@ -1094,7 +1077,7 @@ int main()
                 // 3. GAMEPLAY INPUTS (Only evaluates when NO overlays are open)
                 else {
                     // Toggle Pause Menu with Gear Button or ESC Key
-                    if (IsKeyPressed(KEY_ESCAPE)) {
+                    if (gameState != STATE_GAME_OVER && IsKeyPressed(KEY_ESCAPE)) {
                         isPaused = true;
                     } else if (gameState != STATE_GAME_OVER && !pauseButton.pendingAction &&
                             CheckCollisionPointRec(mousePoint, pauseButton.bounds) &&
@@ -1106,828 +1089,126 @@ int main()
                                       (g_Assets.animStateTimer > 0.0f || !g_Assets.playerFall.isFinished));
 
                     if (gameState == STATE_PLAYING && !isDying && !isFalling) {   
-                                    // INPUT AND MOVEMENT
+                        const double now = GetTime();
+                        const int flowersBefore = totalFlowers;
                         Position nextHeroPos = hero;
                         bool moved = false;
                         bool isDash = false;
-                        // Space key held down and shield not active
-                        bool canDash = ((IsKeyDown(KEY_SPACE) || IsKeyPressed(KEY_SPACE)) && !IsShieldActive(shieldEndTime)) && (dashCharges > 0); 
-                        
-                        // KEYBOARD INPUTS
-                        if (IsKeyPressed(KEY_D)) {
-                            if (canDash && hero.x == 0) {
-                                nextHeroPos.x = 2; moved = true; isDash = true;
-                                g_Assets.playerDashSide.Reset();
-                                SetPlayerAnimationState(PLAYER_ANIM_DASH_RIGHT, 0.35f);
-                            } else if (hero.x < 2) {
-                                nextHeroPos.x++; moved = true;
-                                SetPlayerAnimationState(PLAYER_ANIM_MOVE_RIGHT, 0.25f);
-                            }
-                        }
-                        if (IsKeyPressed(KEY_A)) {
-                            if (canDash && hero.x == 2) {
-                                nextHeroPos.x = 0; moved = true; isDash = true;
-                                g_Assets.playerDashSide.Reset();
-                                SetPlayerAnimationState(PLAYER_ANIM_DASH_LEFT, 0.35f);
-                            } else if (hero.x > 0) {
-                                nextHeroPos.x--; moved = true;
-                                SetPlayerAnimationState(PLAYER_ANIM_MOVE_LEFT, 0.25f);
-                            }
-                        }
-                        if (IsKeyPressed(KEY_S)) {
-                            if (canDash && hero.y == 0) {
-                                nextHeroPos.y = 2; moved = true; isDash = true;
-                                g_Assets.playerDashDown.Reset();
-                                SetPlayerAnimationState(PLAYER_ANIM_DASH_DOWN, 0.35f);
-                            } else if (hero.y < 2) {
-                                nextHeroPos.y++; moved = true;
-                                SetPlayerAnimationState(PLAYER_ANIM_MOVE_DOWN, 0.25f);
-                            }
-                        }
-                        if (IsKeyPressed(KEY_W)) {
-                            if (canDash && hero.y == 2) {
-                                nextHeroPos.y = 0; moved = true; isDash = true;
-                                g_Assets.playerDashUp.Reset();
-                                SetPlayerAnimationState(PLAYER_ANIM_DASH_UP, 0.35f);
-                            } else if (hero.y > 0) {
-                                nextHeroPos.y--; moved = true;
-                                SetPlayerAnimationState(PLAYER_ANIM_MOVE_UP, 0.25f);
-                            }
-                        }
 
-                        auto CanThrowKnifeInDir = [&](Position from, Position dir) -> bool {
-                            int nx = from.x + dir.x;
-                            int ny = from.y + dir.y;
-                            return (nx >= 0 && nx <= 2 && ny >= 0 && ny <= 2);
+                        // KEYS: move, or dash while Space is held
+                        const bool useKeys = (controlMode == CONTROL_KEYS);
+                        bool wantsDash = IsKeyDown(KEY_SPACE) || IsKeyPressed(KEY_SPACE);
+                        const struct { int key; Position dir; } moveKeys[] = {
+                            { KEY_D, { 1, 0 } }, { KEY_A, { -1, 0 } }, { KEY_S, { 0, 1 } }, { KEY_W, { 0, -1 } }
                         };
-
-                        // Knife Input
-                        bool threwKnife = false;
-                        Position knifeDir = {0, 0};
-
-                        
-                        // Only allow throwing if player has a knife and hasn't moved this frame
-                        if (availableKnives > 0 && !moved) {
-                            Position candidateDir = { 0, 0 };
-                            if (IsKeyPressed(KEY_Q)) candidateDir = { -1, -1 };
-                            if (IsKeyPressed(KEY_E)) candidateDir = {  1, -1 };
-                            if (IsKeyPressed(KEY_Z)) candidateDir = { -1,  1 };
-                            if (IsKeyPressed(KEY_C)) candidateDir = {  1,  1 };
-
-                            if ((candidateDir.x != 0 || candidateDir.y != 0) && CanThrowKnifeInDir(hero, candidateDir)) {
-                                knifeDir = candidateDir;
-                                threwKnife = true;
+                        for (const auto& mk : moveKeys) {
+                            bool keyDash = false;
+                            if (useKeys && IsKeyPressed(mk.key) && AimMove(gameCtx, mk.dir, wantsDash, now, nextHeroPos, keyDash)) {
+                                moved = true;
+                                isDash = isDash || keyDash;
+                                PlayMoveAnimation(mk.dir, keyDash);
                             }
                         }
 
-                       // MOUSE / TOUCHSCREEN INPUT
-                        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !moved && !threwKnife) {
+                        // KEYS: throw a knife, only if the hero hasn't moved this frame
+                        Position knifeDir = { 0, 0 };
+                        if (useKeys && !moved) {
+                            if (IsKeyPressed(KEY_Q)) knifeDir = { -1, -1 };
+                            if (IsKeyPressed(KEY_E)) knifeDir = {  1, -1 };
+                            if (IsKeyPressed(KEY_Z)) knifeDir = { -1,  1 };
+                            if (IsKeyPressed(KEY_C)) knifeDir = {  1,  1 };
+                        }
+                        bool threwKnife = knifeDir.x != 0 && CanThrowKnife(gameCtx, knifeDir);
+
+                        // TOUCH: click or tap a cell
+                        if (controlMode == CONTROL_TOUCH && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                             for (int r = 0; r < 3; r++) {
                                 for (int c = 0; c < 3; c++) {
-                                    Rectangle tileRec = {
-                                        GRID_ORIGIN_X + c * CELL_W,
-                                        GRID_ORIGIN_Y + r * CELL_H,
-                                        CELL_W,
-                                        CELL_H
-                                    };
-                                    if (CheckCollisionPointRec(mousePoint, tileRec)) {
-                                        int dx = c - hero.x;
-                                        int dy = r - hero.y;
-                                        int absX = std::abs(dx);
-                                        int absY = std::abs(dy);
+                                    Rectangle tileRec = { GRID_ORIGIN_X + c * CELL_W, GRID_ORIGIN_Y + r * CELL_H, CELL_W, CELL_H };
+                                    if (!CheckCollisionPointRec(mousePoint, tileRec)) continue;
 
-                                        // A. ADJACENT CELL CLICK (Move)
-                                        if (absX + absY == 1) {
+                                    int dx = c - hero.x;
+                                    int dy = r - hero.y;
+                                    Position dir = { (dx > 0) - (dx < 0), (dy > 0) - (dy < 0) };
+
+                                    if (dx != 0 && dy != 0) {
+                                        // Diagonal cell: throw
+                                        knifeDir = dir;
+                                        threwKnife = CanThrowKnife(gameCtx, dir);
+                                    } else if (dx != 0 || dy != 0) {
+                                        // Straight line: next cell is a move, two cells away is a dash
+                                        bool farCell = std::abs(dx) + std::abs(dy) > 1;
+                                        if (!farCell || CanDash(gameCtx, now)) {
                                             nextHeroPos = { c, r };
                                             moved = true;
-
-                                            if (dx > 0)      SetPlayerAnimationState(PLAYER_ANIM_MOVE_RIGHT, 0.25f);
-                                            else if (dx < 0) SetPlayerAnimationState(PLAYER_ANIM_MOVE_LEFT, 0.25f);
-                                            else if (dy > 0) SetPlayerAnimationState(PLAYER_ANIM_MOVE_DOWN, 0.25f);
-                                            else if (dy < 0) SetPlayerAnimationState(PLAYER_ANIM_MOVE_UP, 0.25f);
-                                        }
-                                        // B. DIAGONAL CELL CLICK (Throw Knife)
-                                        else if (absX > 0 && absY > 0) {
-                                            Position candidateDir = { (dx > 0) ? 1 : -1, (dy > 0) ? 1 : -1 };
-                                            if (availableKnives > 0 && CanThrowKnifeInDir(hero, candidateDir)) {
-                                                knifeDir = candidateDir;
-                                                threwKnife = true;
-                                            }
-                                        }
-                                        // C. STRAIGHT NON-ADJACENT CLICK (Dash)
-                                        else if ((dx == 0 || dy == 0) && (absX + absY > 1)) {
-                                            if (dashCharges > 0 && !IsShieldActive(shieldEndTime)) {
-                                                nextHeroPos = { c, r };
-                                                moved = true;
-                                                isDash = true;
-
-                                                if (dx > 0) {
-                                                    g_Assets.playerDashSide.Reset();
-                                                    SetPlayerAnimationState(PLAYER_ANIM_DASH_RIGHT, 0.35f);
-                                                } else if (dx < 0) {
-                                                    g_Assets.playerDashSide.Reset();
-                                                    SetPlayerAnimationState(PLAYER_ANIM_DASH_LEFT, 0.35f);
-                                                } else if (dy < 0) {
-                                                    g_Assets.playerDashUp.Reset();
-                                                    SetPlayerAnimationState(PLAYER_ANIM_DASH_UP, 0.35f);
-                                                } else if (dy > 0) {
-                                                    g_Assets.playerDashDown.Reset();
-                                                    SetPlayerAnimationState(PLAYER_ANIM_DASH_DOWN, 0.35f);
-                                                }
-                                            }
+                                            isDash = farCell;
+                                            PlayMoveAnimation(dir, isDash);
                                         }
                                     }
                                 }
                             }
-                        } 
+                        }
 
-                        if (!showSettings && !isPaused && gameState == STATE_PLAYING) {
-                            // Run timer countdown every frame
-                            if (isStreakActive) {
-                                streakTimeRemaining -= GetFrameTime();
-                                if (streakTimeRemaining <= 0.0f) {
-                                    isStreakActive = false;
-                                    streakKills = 0;
-                                    streakMultiplier = 1.0f;
-                                    streakTimeRemaining = 0.0f;
-                                }
+                        // SWIPE: drag anywhere. raylib reports the first finger as the left mouse button
+                        if (controlMode == CONTROL_SWIPE) {
+                            swipeIsLive = true;
+                            Position swipeDir = { 0, 0 };
+                            SwipeAction action = swipe.Update(mousePoint.x, mousePoint.y, IsMouseButtonDown(MOUSE_BUTTON_LEFT), dt, swipeDir);
+
+                            if (GetTouchPointCount() > 1) {
+                                swipe.Cancel(); // A second finger makes the position jump between fingers
+                            } else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !CheckCollisionPointRec(mousePoint, pauseButton.bounds)) {
+                                swipe.Begin(mousePoint.x, mousePoint.y);
+                            } else if (action == SWIPE_RELEASED && swipeDir.x != 0 && swipeDir.y != 0) {
+                                knifeDir = swipeDir;
+                                threwKnife = CanThrowKnife(gameCtx, swipeDir);
+                            } else if (action != SWIPE_NONE && AimMove(gameCtx, swipeDir, action == SWIPE_HELD, now, nextHeroPos, isDash)) {
+                                moved = true;
+                                PlayMoveAnimation(swipeDir, isDash);
                             }
                         }
 
-                        //Knife trajectory
-                        if (threwKnife) 
-                        {
-                            float throwDuration = 0.25f;
+                        // RULES
+                        GameEvents events;
+                        if (!isPaused) UpdateStreakTimer(gameCtx, dt);
+                        if (threwKnife) {
+                            PlayGameSound(SND_KNIFE_THROW);
                             if (knifeDir.y < 0) {
                                 g_Assets.playerThrowUp.Reset();
-                                if (knifeDir.x > 0) SetPlayerAnimationState(PLAYER_ANIM_THROW_UP_RIGHT, throwDuration);
-                                else                SetPlayerAnimationState(PLAYER_ANIM_THROW_UP_LEFT, throwDuration);
+                                SetPlayerAnimationState(knifeDir.x > 0 ? PLAYER_ANIM_THROW_UP_RIGHT : PLAYER_ANIM_THROW_UP_LEFT, 0.25f);
                             } else {
                                 g_Assets.playerThrowDown.Reset();
-                                if (knifeDir.x > 0) SetPlayerAnimationState(PLAYER_ANIM_THROW_DOWN_RIGHT, throwDuration);
-                                else                SetPlayerAnimationState(PLAYER_ANIM_THROW_DOWN_LEFT, throwDuration);
+                                SetPlayerAnimationState(knifeDir.x > 0 ? PLAYER_ANIM_THROW_DOWN_RIGHT : PLAYER_ANIM_THROW_DOWN_LEFT, 0.25f);
                             }
-
-                            availableKnives--;
-                            Position currKnifePos = hero;
-                            bool hasEmptyCandidate = false;
-                            Position lastEmptyPos = currKnifePos;
-                            bool hitCactus = false; // Reset per throw
-                            bool hitEntity = false;
-                            while (true) {
-                                Position nextKnifePos = { currKnifePos.x + knifeDir.x, currKnifePos.y + knifeDir.y };
-
-                                // Knife hits edge/wall (Miss)
-                                if (nextKnifePos.x < 0 || nextKnifePos.x > 2 || nextKnifePos.y < 0 || nextKnifePos.y > 2) {
-                                    break;
-                                }
-
-                                currKnifePos = nextKnifePos;
-
-                                // 2. Check if knife hits a cactus
-                                if (IsCactusAt(currKnifePos)) {
-                                    gameCtx.consecutiveEmptyMoves = 0;
-                                    bool hadKnife = HasDroppedKnifeAt(currKnifePos);
-                                    // Knife travels along (knifeDir.x, knifeDir.y), so it impacts the cactus from (-knifeDir.x, -knifeDir.y)
-                                    // Knife travels along (knifeDir.x, knifeDir.y), so it impacts from (-x, -y)
-                                    CactusAnimState deathState = CACTUS_DEAD_KNIFE_DOWN_LEFT;
-                                    if (knifeDir.x > 0 && knifeDir.y < 0)      deathState = CACTUS_DEAD_KNIFE_DOWN_LEFT;   // Threw Top-Right -> hit from Bottom-Left
-                                    else if (knifeDir.x < 0 && knifeDir.y < 0) deathState = CACTUS_DEAD_KNIFE_DOWN_RIGHT;  // Threw Top-Left  -> hit from Bottom-Right
-                                    else if (knifeDir.x < 0 && knifeDir.y > 0) deathState = CACTUS_DEAD_KNIFE_TOP_RIGHT;   // Threw Down-Left -> hit from Top-Left/Right side of GIF
-                                    else                                       deathState = CACTUS_DEAD_KNIFE_TOP_LEFT;    // Threw Down-Right                              deathState = CACTUS_DEAD_KNIFE_DOWN_RIGHT;                                     deathState = CACTUS_DEAD_KNIFE_DOWN_RIGHT;
-
-                                    SpawnDyingCactus(currKnifePos, deathState, hadKnife, 2.0f / 60.0f, CountDroppedKnivesAt(currKnifePos));
-                                    cactuses.erase(std::remove(cactuses.begin(), cactuses.end(), currKnifePos), cactuses.end());
-
-                                    
-                                    streakKills++;
-                                    gameCtx.totalCactiKilled++;
-                                    if (currentGraceCharges < maxGraceCapacity) {
-                                        currentGraceCharges++;
-                                    }
-
-                                    // Trigger or extend streak
-                                    if (streakKills >= 3) {
-                                        if (!isStreakActive) {
-                                            isStreakActive = true;
-                                            streakTimeRemaining = 4.0f;
-                                        } else {
-                                            streakTimeRemaining = std::min(streakTimeRemaining + 1.0f, 4.0f); // Capped at 4s max
-                                        }
-                                        streakMultiplier = 2.1f + (float)(streakKills - 3) * 0.1f;
-                                    }
-
-                                    int basePoints = 250;
-                                    int earnedPoints = (int)(basePoints * streakMultiplier);
-                                    score += earnedPoints;
-                                    flowers += 1;
-                                    totalFlowers += 1; 
-                                    SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
-                                    movesSinceLastCactusKill = 0;
-                                    
-                                    // Knife stops and rests on the cactus's actual tile
-                                    TryDropKnifeAt(currKnifePos);
-                                    hitCactus = true;
-                                    hitEntity = true;
-                                    break;
-                                    }
-
-                                // Check if knife hits a mushroom (plays knife-hit anim, does NOT kill it)
-                                bool hitMushroom = false;
-                                MushroomType hitMushType = MSH_HP;
-                                for (const auto& m : mushrooms) {
-                                    if (m.pos == currKnifePos) {
-                                        hitMushroom = true;
-                                        hitMushType = m.type;
-                                        break;
-                                    }
-                                }
-
-                                if (hitMushroom) {
-                                    bool hadKnife = HasDroppedKnifeAt(currKnifePos);
-                                    int knivesOnCell = CountDroppedKnivesAt(currKnifePos);
-
-                                    CactusAnimState hitState = CACTUS_DEAD_KNIFE_DOWN_LEFT;
-                                    if (knifeDir.x > 0 && knifeDir.y < 0)      hitState = CACTUS_DEAD_KNIFE_DOWN_LEFT;
-                                    else if (knifeDir.x < 0 && knifeDir.y < 0) hitState = CACTUS_DEAD_KNIFE_DOWN_RIGHT;
-                                    else if (knifeDir.x < 0 && knifeDir.y > 0) hitState = CACTUS_DEAD_KNIFE_TOP_RIGHT;
-                                    else                                       hitState = CACTUS_DEAD_KNIFE_TOP_LEFT;
-
-                                    SpawnDyingMushroom(currKnifePos, hitMushType, hitState, hadKnife, 2.0f / 60.0f, knivesOnCell);
-                                    TryDropKnifeAt(currKnifePos);
-
-                                    // Optional: if you want throwing at a mushroom to count as a hit instead of a miss:
-                                    // hitCactus = true;
-                                    hitEntity = true;
-                                    break;
-                                }
-
-                                hasEmptyCandidate = true;
-                                lastEmptyPos = currKnifePos;
-
-
-                                
-                                
-                            }
-                            if (hasEmptyCandidate && !hitEntity) {
-                                int knivesBefore = CountDroppedKnivesAt(lastEmptyPos);
-                                bool hadKnife = (knivesBefore > 0);
-
-                                CactusAnimState hitState = CACTUS_DEAD_KNIFE_DOWN_LEFT;
-                                if (knifeDir.x > 0 && knifeDir.y < 0)      hitState = CACTUS_DEAD_KNIFE_DOWN_LEFT;
-                                else if (knifeDir.x < 0 && knifeDir.y < 0) hitState = CACTUS_DEAD_KNIFE_DOWN_RIGHT;
-                                else if (knifeDir.x < 0 && knifeDir.y > 0) hitState = CACTUS_DEAD_KNIFE_TOP_RIGHT;
-                                else                                       hitState = CACTUS_DEAD_KNIFE_TOP_LEFT;
-
-                                knifeHitEffects.push_back({
-                                    lastEmptyPos,
-                                    hitState,
-                                    hadKnife,
-                                    0.35f,
-                                    2.0f / 60.0f,
-                                    0,
-                                    0
-                                });
-
-                                TryDropKnifeAt(lastEmptyPos);
-                            }
-                            if (!hitEntity && !hasEmptyCandidate) {
-                                availableKnives = std::min(availableKnives + 1, maxKnives);
-                            }
-
-                            if (!hitCactus)
-                                {
-                                    gameCtx.consecutiveEmptyMoves++;
-
-                                    if (gameCtx.consecutiveEmptyMoves >= 3) {
-                                    if (!IsShieldActive(shieldEndTime)) {
-                                        hp--;
-                                    }
-                                    g_Assets.playerFall.Reset();
-                                    SetPlayerAnimationState(PLAYER_ANIM_FALL, 0.50f);
-                                    gameCtx.consecutiveEmptyMoves = 0;
-                                    }
-                                    
-                                    // Non-killing move logic
-                                    if (isStreakActive) {
-                                        if (!IsShieldActive(shieldEndTime)) {
-                                            currentGraceCharges--;
-                                        }
-
-                                        // If grace charges run out, streak ends cleanly
-                                        if (currentGraceCharges < 0) {
-                                            isStreakActive = false;
-                                            streakKills = 0;
-                                            streakMultiplier = 1.0f;
-                                            currentGraceCharges = maxGraceCapacity; // Reset pool
-                                        }
-
-                                        
-                                    } else {
-                                        // Reset build-up counter if streak hasn't activated yet
-                                        if (!IsShieldActive(shieldEndTime)) {
-                                            streakKills = 0;
-                                        }
-                                    }
-                                }
+                            ThrowKnife(gameCtx, knifeDir, now, events);
                         }
-
-
-                        
- 
-                        if (isDash) 
-                        {   
-                            // 1. Consume dash charge
-                            dashCharges--;
-
-                            // 2. Calculate spatial bounds for the dash trajectory
-                            int startX = std::min(hero.x, nextHeroPos.x);
-                            int endX   = std::max(hero.x, nextHeroPos.x);
-                            int startY = std::min(hero.y, nextHeroPos.y);
-                            int endY   = std::max(hero.y, nextHeroPos.y);
-
-                            // 3. Kill all cactuses encountered along the dash line
-                            int killedCount = 0;
-                            for (auto it = cactuses.begin(); it != cactuses.end(); ) {
-                                if (it->x >= startX && it->x <= endX && it->y >= startY && it->y <= endY) {
-                                    SpawnDyingCactus(*it, CACTUS_DEAD_NORMAL, HasDroppedKnifeAt(*it));
-                                    it = cactuses.erase(it);
-                                    killedCount++;
-                                    gameCtx.totalCactiKilled++;
-                                } else {
-                                    ++it;
-                                }
-                            }
-
-                            // 4. Pre-check if destination tile contains a mushroom
-                            bool landedOnMushroom = false;
-                            for (const auto& m : mushrooms) {
-                                if (m.pos == nextHeroPos) {
-                                    landedOnMushroom = true;
-                                    break;
-                                }
-                            }
-
-                            // Right above: else if (!landedOnMushroom)
-                            if (landedOnMushroom) {
-                                gameCtx.consecutiveEmptyMoves = 0; 
-                            }
-
-                            // 5. Evaluate Kill rewards OR Grace penalties
-                            if (killedCount > 0) {
-                                gameCtx.consecutiveEmptyMoves = 0;
-                                streakKills += killedCount;
-                                if (currentGraceCharges < maxGraceCapacity) {
-                                    currentGraceCharges++;
-                                }
-
-                                if (streakKills >= 3) {
-                                    if (!isStreakActive) {
-                                        isStreakActive = true;
-                                        streakTimeRemaining = 4.0f;
-                                    } else {
-                                        streakTimeRemaining = std::min(streakTimeRemaining + 1.0f, 4.0f); // Capped at 4s max
-                                    }
-                                    streakMultiplier = 2.1f + (float)(streakKills - 3) * 0.1f;
-                                }
-
-                                int basePoints = 250 * killedCount;
-                                score += (int)(basePoints * streakMultiplier);
-                                flowers += killedCount;
-                                totalFlowers += killedCount;
-                                SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
-                                movesSinceLastCactusKill = 0;
-                            } 
-                            // ONLY deduct grace/reset streak if dash killed NOTHING AND did NOT land on a mushroom
-                            else if (!landedOnMushroom) {
-
-                                gameCtx.consecutiveEmptyMoves++;
-                                if (gameCtx.consecutiveEmptyMoves >= 3) {
-                                    if (!IsShieldActive(shieldEndTime)) {
-                                        hp--;
-                                    }
-                                    g_Assets.playerFall.Reset();
-                                    SetPlayerAnimationState(PLAYER_ANIM_FALL, 0.50f);
-                                    gameCtx.consecutiveEmptyMoves = 0;
-                                }
-                                
-                                if (isStreakActive) {
-                                    if (!IsShieldActive(shieldEndTime)) {
-                                        currentGraceCharges--;
-                                    }
-
-                                    if (currentGraceCharges < 0) {
-                                        isStreakActive = false;
-                                        streakKills = 0;
-                                        streakMultiplier = 1.0f;
-                                        currentGraceCharges = maxGraceCapacity;
-                                    }
-
-                                    
-                                } else {
-                                    if (!IsShieldActive(shieldEndTime)) {
-                                        streakKills = 0;
-                                    }
-                                }
-                            }
-
-                            // 6. Update position
-                            hero = nextHeroPos;
-
-                            // 7. Collect dropped knives if ending on knife cell
-                            for (auto it = droppedKnives.begin(); it != droppedKnives.end(); ) {
-                                if (it->pos == hero && !IsCactusAt(hero)) {
-                                    if (availableKnives < maxKnives) {
-                                        availableKnives++;
-                                    }
-                                    it = droppedKnives.erase(it);
-                                } else {
-                                    ++it;
-                                }
-                            }
-
-                            // 8. Process Mushroom Pickup Effects
-                            for (auto it = mushrooms.begin(); it != mushrooms.end(); ) 
-                            {
-                                if (it->pos == hero) 
-                                {
-                                    if (it->type == MSH_HP) 
-                                    {
-                                        hp += GetMushroomHpBonus(playerUpgrades.hpMushroomLvl);
-                                    }
-                                    else if (it->type == MSH_SHIELD) 
-                                    {
-                                        shieldEndTime = (float)GetTime() + GetShieldDuration(playerUpgrades.shieldLvl);
-                                    }
-                                    else if (it->type == MSH_KILL_CACTUS) 
-                                    {
-                                        int killsToPerform = GetMushroomCactusKills(playerUpgrades.killMushroomLvl);
-                                        int actualKills = 0;
-                                        gameCtx.totalCactiKilled++;
-
-                                        for (int k = 0; k < killsToPerform && !cactuses.empty(); k++) {
-                                            int indexToKill = rand() % cactuses.size();
-                                            Position killedPos = cactuses[indexToKill];
-                                            SpawnDyingCactus(killedPos, CACTUS_DEAD_NORMAL, HasDroppedKnifeAt(killedPos));
-                                            cactuses.erase(cactuses.begin() + indexToKill);
-                                            actualKills++;
-                                        }
-
-                                        if (actualKills > 0) {
-                                            streakKills += actualKills;
-                                            if (currentGraceCharges < maxGraceCapacity) {
-                                                currentGraceCharges++;
-                                            }
-
-                                            if (streakKills >= 3) {
-                                                if (!isStreakActive) {
-                                                    isStreakActive = true;
-                                                    streakTimeRemaining = 4.0f;
-                                                } else {
-                                                    streakTimeRemaining = std::min(streakTimeRemaining + 1.0f, 4.0f); // Capped at 4s max
-                                                }
-                                                streakMultiplier = 2.1f + (float)(streakKills - 3) * 0.1f;
-                                            }
-
-                                            int basePoints = 250 * actualKills;
-                                            score += (int)(basePoints * streakMultiplier);
-                                            flowers += actualKills;
-                                            totalFlowers += actualKills;
-                                            SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
-                                            movesSinceLastCactusKill = 0;
-                                        }
-
-                                        // --- DYNAMIC STAGE-AWARE INSTANT RESPAWN FIX ---
-                                        int dummyCycle = 0;
-                                        int targetCactuses = GetCactusAmount(gameCtx.totalCactiKilled, dummyCycle);
-
-                                        // If board is empty AND target count for current stage is 1, spawn immediately regardless of cycle count
-                                        if (cactuses.empty() && targetCactuses == 1) {
-                                            SpawnCactusWithGrow(hero);
-                                            pendingCactusRespawn = false;
-                                            movesToCactusRespawn = 0;
-                                        } else {
-                                            // Multi-cactus stages keep the delayed timer
-                                            pendingCactusRespawn = true; 
-                                            movesToCactusRespawn = 2;
-                                        }
-                                    }
-
-                                    it = mushrooms.erase(it);
-                                } else {
-                                    ++it;
-                                }
-                            }
-
-                            // 9. Cactus proximity damage check (dash kill keeps dash animation priority)
-                            if (IsNearToCactus(hero) && !IsShieldActive(shieldEndTime)) {
-                                hp--;
-                                if (hp > 0 && killedCount == 0) {
-                                    g_Assets.playerTakeDamage.Reset();
-                                    SetPlayerAnimationState(PLAYER_ANIM_TAKE_DAMAGE, 0.30f);
-                                }
-                            }
-
-                            // 10. Spawn mushroom if eligible
-                            if (score >= 15000 && mushrooms.empty()) {
-                                int chance = GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl);
-                                if ((rand() % 100) < chance) {
-                                    SpawnMushroomWithGrow(hero);
-                                }
-                            }
+                        if (isDash) {
+                            PlayGameSound(SND_DASH);
+                            DashHero(gameCtx, playerUpgrades, nextHeroPos, now, events);
+                        } else if (moved) {
+                            PlayGameSound(IsCactusAt(nextHeroPos) ? SND_MELEE_HIT : SND_MOVE);
+                            MoveHero(gameCtx, playerUpgrades, nextHeroPos, now, events);
                         }
-                        // IF MOVED
-                        else if (moved)
-                        {   
-                            bool didAttack = false;
+                        FinishTurn(gameCtx, moved, events);
+                        PlayEvents(events);
 
-                            // Restore dash charge
-                            if (dashCharges < MAX_DASH_CHARGES) {
-                                dashCharges++;
-                            }
-
-                            // Check what is on the target tile
-                            bool hitCactus = IsCactusAt(nextHeroPos);
-                            
-                            // Check if hero is moving onto a mushroom
-                            bool hitMushroom = false;
-                            for (const auto& m : mushrooms) {
-                                if (m.pos == nextHeroPos) {
-                                    hitMushroom = true;
-                                    break;
-                                }
-                            }
-
-                            // Right above: else if (!landedOnMushroom)
-                            if (hitMushroom) {
-                                gameCtx.consecutiveEmptyMoves = 0; 
-                            }
-
-                            if (hitCactus)
-                            {
-                                didAttack = true;
-
-                                int attackDx = nextHeroPos.x - hero.x;
-                                int attackDy = nextHeroPos.y - hero.y;
-                                float attackDuration = 0.25f;
-
-                                if (attackDx > 0) {
-                                    g_Assets.playerAttackSide.Reset();
-                                    SetPlayerAnimationState(PLAYER_ANIM_ATTACK_RIGHT, attackDuration);
-                                } else if (attackDx < 0) {
-                                    g_Assets.playerAttackSide.Reset();
-                                    SetPlayerAnimationState(PLAYER_ANIM_ATTACK_LEFT, attackDuration);
-                                } else if (attackDy < 0) {
-                                    g_Assets.playerAttackUp.Reset();
-                                    SetPlayerAnimationState(PLAYER_ANIM_ATTACK_UP, attackDuration);
-                                } else if (attackDy > 0) {
-                                    g_Assets.playerAttackDown.Reset();
-                                    SetPlayerAnimationState(PLAYER_ANIM_ATTACK_DOWN, attackDuration);
-                                }
-
-                                gameCtx.consecutiveEmptyMoves = 0;
-                                SpawnDyingCactus(nextHeroPos, CACTUS_DEAD_NORMAL, HasDroppedKnifeAt(nextHeroPos));
-                                cactuses.erase(std::remove(cactuses.begin(), cactuses.end(), nextHeroPos), cactuses.end()); 
-                                
-                                streakKills++;
-                                gameCtx.totalCactiKilled++;
-                                if (currentGraceCharges < maxGraceCapacity) {
-                                    currentGraceCharges++;
-                                }
-
-                                if (streakKills >= 3) {
-                                    if (!isStreakActive) {
-                                        isStreakActive = true;
-                                        streakTimeRemaining = 4.0f;
-                                    } else {
-                                        streakTimeRemaining = std::min(streakTimeRemaining + 1.0f, 4.0f); // Capped at 4s max
-                                    }
-                                    streakMultiplier = 2.1f + (float)(streakKills - 3) * 0.1f;
-                                }
-
-                                int basePoints = 250;
-                                int earnedPoints = (int)(basePoints * streakMultiplier);
-                                score += earnedPoints;
-                                flowers += 1;
-                                totalFlowers += 1;
-                                SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
-                                movesSinceLastCactusKill = 0;
-                            }
-                            else 
-                            {
-                                movesSinceLastCactusKill++;
-
-                                if (!hitMushroom) {
-                                    gameCtx.consecutiveEmptyMoves++;
-                                    if (gameCtx.consecutiveEmptyMoves >= 3) {
-                                        if (!IsShieldActive(shieldEndTime)) {
-                                            hp--;
-                                        }
-                                        g_Assets.playerFall.Reset();
-                                        SetPlayerAnimationState(PLAYER_ANIM_FALL, 0.50f);
-                                        gameCtx.consecutiveEmptyMoves = 0;
-                                    }
-                                }
-
-                                // Apply grace penalty ONLY IF the move did NOT hit a cactus AND did NOT land on a mushroom
-                                if (!hitMushroom) 
-                                {
-                                    if (isStreakActive) 
-                                    {
-                                        if (!IsShieldActive(shieldEndTime)) {
-                                            currentGraceCharges--;
-                                        }
-
-                                        if (currentGraceCharges < 0) {
-                                            isStreakActive = false;
-                                            streakKills = 0;
-                                            streakMultiplier = 1.0f;
-                                            currentGraceCharges = maxGraceCapacity;
-                                        }
-
-                                        
-                                    } 
-                                    else 
-                                    {
-                                        if (!IsShieldActive(shieldEndTime)) {
-                                            streakKills = 0;
-                                        }
-                                    }
-                                }
-                                else 
-                                {
-                                    //empty step logic
-                                    movesSinceLastCactusKill++;
-                                    
-                                }
-                            }
-
-
-                                hero = nextHeroPos;
-
-
-                            // Collect dropped knives
-                            for (auto it = droppedKnives.begin(); it != droppedKnives.end(); ) {
-                                if (it->pos == hero && !IsCactusAt(hero)) {
-                                    if (availableKnives < maxKnives) {
-                                        availableKnives++;
-                                    }
-                                    it = droppedKnives.erase(it);
-                                } else {
-                                    ++it;
-                                }
-                            }
-
-                            // Process Mushroom Pickup
-                            for (auto it = mushrooms.begin(); it != mushrooms.end(); ) 
-                            {
-                                if (it->pos == hero) 
-                                {
-                                    if (it->type == MSH_HP) 
-                                    {
-                                        hp += GetMushroomHpBonus(playerUpgrades.hpMushroomLvl);
-                                    }
-                                    else if (it->type == MSH_SHIELD) 
-                                    {
-                                        shieldEndTime = (float)GetTime() + GetShieldDuration(playerUpgrades.shieldLvl);
-                                    }
-                                    else if (it->type == MSH_KILL_CACTUS) 
-                                    {
-                                        int killsToPerform = GetMushroomCactusKills(playerUpgrades.killMushroomLvl);
-                                        int actualKills = 0;
-                                        gameCtx.totalCactiKilled++;
-
-                                        for (int k = 0; k < killsToPerform && !cactuses.empty(); k++) {
-                                            int indexToKill = rand() % cactuses.size();
-                                            Position killedPos = cactuses[indexToKill];
-                                            SpawnDyingCactus(killedPos, CACTUS_DEAD_NORMAL, HasDroppedKnifeAt(killedPos));
-                                            cactuses.erase(cactuses.begin() + indexToKill);
-                                            actualKills++;
-                                        }
-
-                                        if (actualKills > 0) {
-                                            streakKills += actualKills;
-                                            if (currentGraceCharges < maxGraceCapacity) {
-                                                currentGraceCharges++;
-                                            }
-
-                                            if (streakKills >= 3) {
-                                                if (!isStreakActive) {
-                                                    isStreakActive = true;
-                                                    streakTimeRemaining = 4.0f;
-                                                } else {
-                                                    streakTimeRemaining = std::min(streakTimeRemaining + 1.0f, 4.0f); // Capped at 4s max
-                                                }
-                                                streakMultiplier = 3.1f + (float)(streakKills - 3) * 0.1f;
-                                            }
-
-                                            int basePoints = 250 * actualKills;
-                                            score += (int)(basePoints * streakMultiplier);
-                                            flowers += actualKills;
-                                            totalFlowers += actualKills;
-                                            SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
-                                            movesSinceLastCactusKill = 0;
-                                        }
-
-                                        // DYNAMIC STAGE-AWARE INSTANT RESPAWN FIX 
-                                        int dummyCycle = 0;
-                                        int targetCactuses = GetCactusAmount(gameCtx.totalCactiKilled, dummyCycle);
-
-                                        // If board is empty AND target count for current stage is 1, spawn immediately regardless of cycle count
-                                        if (cactuses.empty() && targetCactuses == 1) {
-                                            SpawnCactusWithGrow(hero);
-                                            pendingCactusRespawn = false;
-                                            movesToCactusRespawn = 0;
-                                        } else {
-                                            // Multi-cactus stages keep the delayed timer
-                                            pendingCactusRespawn = true; 
-                                            movesToCactusRespawn = 2;
-                                        }
-                                    }
-
-                                    it = mushrooms.erase(it);
-                                } else {
-                                    ++it;
-                                }
-                            }
-
-                            // Damage check (attack animation takes priority over take-damage animation)
-                            if (IsNearToCactus(hero) && !IsShieldActive(shieldEndTime)) {
-                                hp--;
-                                if (hp > 0 && !didAttack) {
-                                    g_Assets.playerTakeDamage.Reset();
-                                    SetPlayerAnimationState(PLAYER_ANIM_TAKE_DAMAGE, 0.30f);
-                                }
-                            }
-
-                            // Mushroom spawn attempt
-                            bool canSpawnMushroom = (movesSinceLastCactusKill < 3);
-                            if (canSpawnMushroom && score >= 15000 && mushrooms.empty()) {
-                                int chance = GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl);
-                                if ((rand() % 100) < chance) {
-                                    SpawnMushroomWithGrow(hero);
-                                }
-                            }
+                        // SAVING: every killed cactus is one flower to spend in the shop
+                        for (const GameEvent& e : events) {
+                            if (e.type == EVENT_CACTUS_KILLED) totalFlowers++;
                         }
-
-                            //Respawn cactus if destroed by mushroom
-                        if (moved || isDash) 
-                        {
-                        
-                            if (pendingCactusRespawn) 
-                            {
-                                movesToCactusRespawn--; // Count down 1 move
-                    
-                                // When 2 moves have passed, trigger the spawn and turn off flag
-                                if (movesToCactusRespawn <= 0) 
-                                {
-                                    SpawnCactusWithGrow(hero);
-                                    pendingCactusRespawn = false;
-                                }
-                            }
+                        if (totalFlowers != flowersBefore) {
+                            SaveStorageValue(STORAGE_POS_FLOWERS, totalFlowers);
                         }
-
-                        
-
-
-                            //convert flowers to hp
-                        if(flowers >= 3)
-                        {
-                            hp++;
-                            score = score + 200;
-                            flowers = flowers - 3;
-                        }
-
-                            //updates highest score
                         if (score > highestScore) {
                             highestScore = score;
-                            SaveGameData(highestScore, playerUpgrades); 
-                        }
-                    
-                            //Calculates how many cactuses should be on screen
-                        // Replaces previous GetCactusAmount call in SCENE_GAME:
-                        int targetCactuses = GetCactusAmount(gameCtx.totalCactiKilled, gameCtx.cycleCount);
-
-
-                        // Hold off spawning extra cactuses while waiting for the timer
-                        if (pendingCactusRespawn) {
-                            targetCactuses--;
+                            SaveGameData(highestScore, playerUpgrades);
                         }
 
-                        
-
-                        // Fill up to the target amount
-                        while ((int)cactuses.size() < targetCactuses) 
-                        {
-                            SpawnCactusWithGrow(hero);
-                        }
-
-                            // end the game
                         // Start 2-second death sequence instead of immediate Game Over
                         if (hp <= 0 && !isDying) 
                         {
-                            hp = 0;
                             isDying = true;
+                            PlayGameSound(SND_DEATH);
                             deathScreenTimer = deathScreenDelay;
                             g_Assets.playerDeath.Reset();
                             g_Assets.currentHeroState = PLAYER_ANIM_DEAD;
@@ -1953,9 +1234,9 @@ int main()
                                                 (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonReleased(MOUSE_BUTTON_LEFT));
 
                         if (mouseRestartClicked || keyRestartPressed) {
+                            PlayGameSound(SND_CLICK);
                             // Resetting on menu play or game restart
                             ResetGame(gameCtx, playerUpgrades);
-                            SyncVarsFromContext();
                             isDying = false;
                             deathScreenTimer = 0.0f;
                             g_Assets.playerDeath.Reset();
@@ -1963,6 +1244,7 @@ int main()
                             currentVisualPos = GridToCenter(hero.x, hero.y);
                         }
                         else if (mouseExitClicked) {
+                            PlayGameSound(SND_CLICK);
                             isDying = false;
                             deathScreenTimer = 0.0f;
                             g_Assets.playerDeath.Reset();
@@ -1976,10 +1258,12 @@ int main()
 
                     
                 }
-                SyncContextFromVars();
                 break;
             }
         } // End of switch(currentScene)
+
+        // Pausing, falling, dying or leaving drops a half-finished swipe
+        if (!swipeIsLive) swipe.Cancel();
 
 // LAMBDA FOR RENDER
         auto DrawGameScene = [&]() {
@@ -2353,7 +1637,7 @@ int main()
             }
 
             // Draw Shield GIF attached to smooth visual position (same anchor as hero & shadow)
-            if (IsShieldActive(shieldEndTime)) {
+            if (IsShieldActive(gameCtx, GetTime())) {
                 Vector2 shieldPos = { visualHeroPos.x, visualHeroPos.y }; // tweak offsets if needed
                 float shieldWidth = 72.0f;
 
@@ -2496,12 +1780,12 @@ int main()
 
                 DrawRectangle((int)lineX, (int)lineY, (int)currentLineWidth, (int)streakBarHeight, streakColor);
 
-                const char* graceText = IsShieldActive(shieldEndTime)
+                const char* graceText = IsShieldActive(gameCtx, GetTime())
                     ? "GRACE: INF"
                     : TextFormat("GRACE: %d/%d", gameCtx.currentGraceCharges, gameCtx.maxGraceCapacity);
 
                 Vector2 graceTextSize = MeasureTextEx(g_Assets.mainFont, graceText, graceFontSize, 1.0f);
-                Color graceColor = IsShieldActive(shieldEndTime) ? SKYBLUE : ORANGE;
+                Color graceColor = IsShieldActive(gameCtx, GetTime()) ? SKYBLUE : ORANGE;
 
                 DrawTextEx(g_Assets.mainFont, graceText, Vector2{ centerX - (graceTextSize.x / 2.0f), lineY + graceGap }, graceFontSize, 1.0f, graceColor);
             }
@@ -2607,6 +1891,7 @@ int main()
                         DrawRectangleRec(volBar, LIGHTGRAY);
                         DrawRectangle(volBar.x, volBar.y, volBar.width * volume, volBar.height, BLUE);
                         DrawRectangleLinesEx(volBar, 2, WHITE);
+                        DrawControlRadios();
                     }
                     break;
                 }
@@ -2630,7 +1915,7 @@ int main()
                         );
                     };
 
-                    bool hpMax = playerUpgrades.playerHpLvl >= 8;
+                    bool hpMax = playerUpgrades.playerHpLvl >= MAX_STANDARD_LVL;
                     DrawRow(
                         btnPlayerHp, "Max HP",
                         TextFormat("%d", GetMaxPlayerHp(playerUpgrades.playerHpLvl)),
@@ -2638,7 +1923,7 @@ int main()
                         !hpMax, GetStandardUpgradeCost(playerUpgrades.playerHpLvl), hpMax
                     );
 
-                    bool shieldMax = playerUpgrades.shieldLvl >= 6;
+                    bool shieldMax = playerUpgrades.shieldLvl >= MAX_STANDARD_LVL;
                     DrawRow(
                         btnShield, "Shield Dur.",
                         TextFormat("%.0fs", GetShieldDuration(playerUpgrades.shieldLvl)),
@@ -2646,7 +1931,7 @@ int main()
                         !shieldMax, GetStandardUpgradeCost(playerUpgrades.shieldLvl), shieldMax
                     );
 
-                    bool mushHpMax = playerUpgrades.hpMushroomLvl >= 9;
+                    bool mushHpMax = playerUpgrades.hpMushroomLvl >= MAX_MUSH_HP_LVL;
                     DrawRow(
                         btnMushHp, "Mush HP",
                         TextFormat("+%d", GetMushroomHpBonus(playerUpgrades.hpMushroomLvl)),
@@ -2654,7 +1939,7 @@ int main()
                         !mushHpMax, GetStandardUpgradeCost(playerUpgrades.hpMushroomLvl), mushHpMax
                     );
 
-                    bool mushKillMax = playerUpgrades.killMushroomLvl >= 2;
+                    bool mushKillMax = playerUpgrades.killMushroomLvl >= MAX_MUSH_KILL_LVL;
                     DrawRow(
                         btnMushKill, "Mush Kills",
                         TextFormat("%d", GetMushroomCactusKills(playerUpgrades.killMushroomLvl)),
@@ -2662,11 +1947,11 @@ int main()
                         !mushKillMax, GetKillMushroomCost(playerUpgrades.killMushroomLvl), mushKillMax
                     );
 
-                    bool spawnMax = playerUpgrades.mushSpawnRateLvl >= 8;
+                    bool spawnMax = playerUpgrades.mushSpawnRateLvl >= MAX_STANDARD_LVL;
                     DrawRow(
-                        btnSpawnRate, "Mush Spawn",
-                        TextFormat("%d%%", GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl)),
-                        TextFormat("%d%%", GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl + 1)),
+                        btnSpawnRate, "Mush Spawn%",
+                        TextFormat("%g", GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl)),
+                        TextFormat("%g", GetMushroomSpawnChance(playerUpgrades.mushSpawnRateLvl + 1)),
                         !spawnMax, GetStandardUpgradeCost(playerUpgrades.mushSpawnRateLvl), spawnMax
                     );
 
@@ -2699,6 +1984,7 @@ break;
                         DrawRectangleRec(volBar, LIGHTGRAY);
                         DrawRectangle(volBar.x, volBar.y, volBar.width * volume, volBar.height, BLUE);
                         DrawRectangleLinesEx(volBar, 2, WHITE);
+                        DrawControlRadios();
                     }
                     else if (isPaused) {
                         DrawRectangle(0, 0, gameWidth, gameHeight, Fade(BLACK, 0.6f));
@@ -2730,6 +2016,7 @@ break;
     }
 
     UnloadAllGameAssets();
+    CloseAudioDevice();
     UnloadRenderTexture(target);
     CloseWindow();
     return 0;
